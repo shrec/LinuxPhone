@@ -14,7 +14,8 @@ mkdir -p "$F/qca"
 ln -sf "$P"/modem/image/* "$F/"
 ln -sf "$P"/bluetooth/image/* "$F/qca/"
 ln -sf "$P"/vendor/firmware/tas2557_uCDSP.bin "$F/"   # speaker amplifier
-mkdir -p "$F/qcom/sensors"
+mkdir -p "$F/qcom/sensors" "$F/qcom/venus-4.4"
+ln -sf "$P"/modem/image/venus.* "$F/qcom/venus-4.4/"   # video decoder/encoder
 ln -sf "$P"/persist/sensors/sns.reg "$F/qcom/sensors/"   # sensor registry (accel, gyro, ...) for the ADSP
 printf %s "$F" > /sys/module/firmware_class/parameters/path
 
@@ -24,4 +25,7 @@ for r in /sys/class/remoteproc/*; do
   case "$(cat "$r/firmware")" in mba.mbn|adsp.mdt) ;; *) continue ;; esac
   [ "$(cat "$r/state")" = offline ] && echo start > "$r/state"
 done
+# Venus (hardware video decode/encode) probed at boot before its firmware was reachable; retry it.
+v=/sys/bus/platform/drivers/qcom-venus
+[ -e $v/cc00000.video-codec ] || echo cc00000.video-codec > $v/bind 2>/dev/null || true
 exit 0
