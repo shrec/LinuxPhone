@@ -1,0 +1,2 @@
+# Hardware keys (power, volume): the active seat user may read them, so revive-shell can watch them.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEY}=="1", TAG+="uaccess"

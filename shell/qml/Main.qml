@@ -151,4 +151,46 @@ QtObject {
         function onRowsRemoved() { if (ToplevelModel.rowCount() === 0) root.home = true }
         function onRowsInserted() { root.home = false }
     }
+
+    // Screen off: a black full-screen overlay that only swallows touches, so taps on a dark screen
+    // reach no app. Mapped last, so it stacks above the other overlay windows. Never takes the keyboard.
+    property Window screenOffWindow: Window {
+        color: "black"
+        LayerShell.Window.layer: LayerShell.Window.LayerOverlay
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
+        LayerShell.Window.exclusionZone: -1
+        visible: !HwKeys.screenOn
+
+        MouseArea {
+            anchors.fill: parent
+            // Accepts and drops every touch; only the power key wakes the screen.
+        }
+    }
+
+    // Volume bar: a small overlay near the top, mapped for 1.5 s after each volume step.
+    property Window volumeWindow: Window {
+        width: 240
+        height: 36
+        color: "transparent"
+        LayerShell.Window.layer: LayerShell.Window.LayerOverlay
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop
+        LayerShell.Window.exclusionZone: -1
+        LayerShell.Window.margins.top: 40  // below the status bar
+        visible: volumeOsd.shown
+
+        VolumeOsd {
+            id: volumeOsd
+            anchors.fill: parent
+        }
+    }
+
+    // Hardware keys: a short power press toggles the screen; volume steps show the bar (also while the
+    // screen is off, where the volume still changes but the screen stays dark).
+    property Connections hwKeys: Connections {
+        target: HwKeys
+        function onPowerPressed() { HwKeys.toggleScreen() }
+        function onVolumeUpdated() { volumeOsd.show() }
+    }
 }
