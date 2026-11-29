@@ -25,8 +25,41 @@ Item {
     signal dragMoved(real dy)
     signal dragFinished(real dy, real vy)
 
+    // Which power button waits for its confirming second tap: "", "reboot" or "poweroff". Resets after 3 s.
+    property string armed: ""
+
     Binding { target: WifiModel; property: "active"; value: shade.open }
-    onOpenChanged: if (!open) { askPath = ""; passText = "" }
+    onOpenChanged: {
+        if (open) {
+            BacklightModel.refresh()
+        } else {
+            askPath = ""
+            passText = ""
+            armed = ""
+            PowerModel.clearError()
+        }
+    }
+
+    Timer {
+        id: armTimer
+        interval: 3000
+        onTriggered: shade.armed = ""
+    }
+
+    function powerTap(which) {
+        if (armed === which) {
+            armed = ""
+            armTimer.stop()
+            if (which === "reboot")
+                PowerModel.reboot()
+            else
+                PowerModel.powerOff()
+        } else {
+            PowerModel.clearError()
+            armed = which
+            armTimer.restart()
+        }
+    }
 
     // Dimmed area below the panel: tap closes, drag up follows the finger. The dim fills the whole
     // window, so a tap that lands on the panel (including parts that take no presses) must not close.
@@ -56,8 +89,8 @@ Item {
     Rectangle {
         id: panel
         anchors { left: parent.left; right: parent.right }
-        height: Math.min(shade.maxHeight, tilesBox.height + scanRow.height + info.height
-                         + Math.max(list.contentHeight, 48) + closeRow.height)
+        height: Math.min(shade.maxHeight, tilesBox.height + brightnessRow.height + scanRow.height + info.height
+                         + Math.max(list.contentHeight, 48) + powerBox.height + closeRow.height)
         y: -height + shade.progress * height
         color: Theme.panel
 
@@ -122,10 +155,67 @@ Item {
             }
         }
 
+        // Brightness slider: sun glyph, a track with a filled part and a round handle, all Rectangles.
+        // The model throttles the writes; the last value is sent on release.
+        Item {
+            id: brightnessRow
+            anchors { top: tilesBox.bottom; left: parent.left; right: parent.right }
+            height: 48
+            opacity: BacklightModel.available ? 1.0 : 0.4
+
+            Text {
+                id: sun
+                anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
+                text: "*"; color: Theme.accent
+                font { family: Theme.mono; pixelSize: 24; bold: true }
+            }
+
+            Item {
+                id: slider
+                anchors { left: sun.right; leftMargin: 16; right: parent.right; rightMargin: 24; top: parent.top; bottom: parent.bottom }
+                readonly property real fraction: Math.max(0, Math.min(100, BacklightModel.percent)) / 100
+
+                Rectangle {
+                    id: track
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                    height: 4; radius: 2
+                    color: Theme.dim
+                }
+                Rectangle {
+                    anchors { left: track.left; verticalCenter: track.verticalCenter }
+                    width: track.width * slider.fraction
+                    height: 4; radius: 2
+                    color: Theme.accent
+                }
+                Rectangle {
+                    id: handle
+                    width: 22; height: 22; radius: 11
+                    x: track.width * slider.fraction - width / 2
+                    anchors.verticalCenter: track.verticalCenter
+                    color: Theme.accent
+                    border { width: 2; color: Theme.panel }
+                }
+
+                MouseArea {
+                    anchors { fill: parent; leftMargin: -12; rightMargin: -12 }
+                    enabled: BacklightModel.available
+                    preventStealing: true
+                    function apply(mouseX) {
+                        const x = mouseX - 12
+                        BacklightModel.setPercent(Math.round(Math.max(0, Math.min(1, x / track.width)) * 100))
+                    }
+                    onPressed: (mouse) => apply(mouse.x)
+                    onPositionChanged: (mouse) => { if (pressed) apply(mouse.x) }
+                    onReleased: BacklightModel.commit()
+                    onCanceled: BacklightModel.commit()
+                }
+            }
+        }
+
         // Scan row.
         Item {
             id: scanRow
-            anchors { top: tilesBox.bottom; left: parent.left; right: parent.right }
+            anchors { top: brightnessRow.bottom; left: parent.left; right: parent.right }
             height: 44
 
             Text {
@@ -184,7 +274,7 @@ Item {
 
         ListView {
             id: list
-            anchors { top: info.bottom; bottom: closeRow.top; left: parent.left; right: parent.right }
+            anchors { top: info.bottom; bottom: powerBox.top; left: parent.left; right: parent.right }
             clip: true
             model: WifiModel
 
@@ -348,6 +438,57 @@ Item {
             text: WifiModel.available && WifiModel.powered ? "no networks, try scan" : ""
             color: Theme.dim
             font { family: Theme.mono; pixelSize: 12 }
+        }
+
+        // Power row: restart / power off, each needs a second tap within 3 s. A failed call shows
+        // the D-Bus error text under the buttons.
+        Column {
+            id: powerBox
+            anchors { bottom: closeRow.top; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 }
+            topPadding: 6
+            bottomPadding: 8
+            spacing: 6
+
+            Row {
+                id: powerButtons
+                spacing: 10
+                readonly property real buttonWidth: (powerBox.width - spacing) / 2
+
+                Rectangle {
+                    width: powerButtons.buttonWidth; height: 36
+                    color: shade.armed === "reboot" ? Theme.accent : "transparent"
+                    border { width: 1; color: shade.armed === "reboot" ? Theme.accent : Theme.dim }
+                    Text {
+                        anchors.centerIn: parent
+                        text: shade.armed === "reboot" ? "tap again" : "restart"
+                        color: shade.armed === "reboot" ? Theme.background : Theme.text
+                        font { family: Theme.mono; pixelSize: 13; bold: shade.armed === "reboot" }
+                    }
+                    TapHandler { onTapped: shade.powerTap("reboot") }
+                }
+
+                Rectangle {
+                    width: powerButtons.buttonWidth; height: 36
+                    color: shade.armed === "poweroff" ? Theme.accent : "transparent"
+                    border { width: 1; color: shade.armed === "poweroff" ? Theme.accent : Theme.dim }
+                    Text {
+                        anchors.centerIn: parent
+                        text: shade.armed === "poweroff" ? "tap again" : "power off"
+                        color: shade.armed === "poweroff" ? Theme.background : Theme.text
+                        font { family: Theme.mono; pixelSize: 13; bold: shade.armed === "poweroff" }
+                    }
+                    TapHandler { onTapped: shade.powerTap("poweroff") }
+                }
+            }
+
+            Text {
+                visible: PowerModel.lastError !== ""
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: PowerModel.lastError
+                color: Theme.dim
+                font { family: Theme.mono; pixelSize: 12 }
+            }
         }
 
         // Close row at the bottom; always draggable, also when the list scrolls.
