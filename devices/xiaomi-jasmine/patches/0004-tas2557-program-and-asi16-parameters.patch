@@ -1,0 +1,57 @@
+From: revive
+Subject: [PATCH] ASoC: tas2557: program and ASI width module parameters
+
+Bring-up knobs to find out why the Mi A2 speaker is quiet: choose the
+firmware program (Tuning Mode / ROM Mode 1 / ...) and a 16-bit ASI, both
+applied at the next power-up (stream start), without rebuilding.
+---
+diff --git a/sound/soc/codecs/tas2557.c b/sound/soc/codecs/tas2557.c
+index 08ab437..95ea221 100644
+--- a/sound/soc/codecs/tas2557.c
++++ b/sound/soc/codecs/tas2557.c
+@@ -34,6 +34,18 @@
+ 
+ #include "tas2557.h"
+ 
++/*
++ * Bring-up knobs, read at every power-up (the next stream start):
++ * program: firmware program to run instead of the default (0 = Tuning Mode);
++ * asi16:   program the ASI as 16-bit I2S, to match a 16-bit slot MI2S link.
++ */
++static int program = -1;
++module_param(program, int, 0644);
++MODULE_PARM_DESC(program, "firmware program index used at power-up (-1: default)");
++static bool asi16;
++module_param(asi16, bool, 0644);
++MODULE_PARM_DESC(asi16, "program the ASI as 16-bit I2S at power-up");
++
+ /* Special delay markers embedded in register sequence tables */
+ #define TAS2557_UDELAY	0xFFFFFFFE
+ #define TAS2557_MDELAY	0xFFFFFFFD
+@@ -1634,7 +1646,14 @@ static int tas2557_enable(struct tas2557_priv *tas2557, bool enable)
+ 		 * rate.  This performs hw/sw reset and loads the firmware's
+ 		 * PLL block; no manual PLL register writes are needed or done.
+ 		 */
+-		ret = tas2557_set_program(tas2557, tas2557->current_program, -1);
++		if (program >= 0 && program < tas2557->fw->num_programs &&
++		    program != tas2557->current_program)
++			dev_info(tas2557->dev, "program %d (%s) from module parameter\n",
++				 program, tas2557->fw->programs[program].name);
++		ret = tas2557_set_program(tas2557,
++					  program >= 0 && program < tas2557->fw->num_programs ?
++						  program : tas2557->current_program,
++					  -1);
+ 		if (ret < 0) {
+ 			dev_err(tas2557->dev,
+ 				"firmware program load failed on enable: %d\n",
+@@ -1649,6 +1668,10 @@ static int tas2557_enable(struct tas2557_priv *tas2557, bool enable)
+ 				ret);
+ 			return ret;
+ 		}
++		if (asi16) {
++			tas2557_dev_write(tas2557, TAS2557_ASI1_DAC_FORMAT_REG, 0x00);
++			tas2557_dev_write(tas2557, TAS2557_ASI2_DAC_FORMAT_REG, 0x00);
++		}
+ 
+ 		/* Configure current/voltage sense output slots */
+ 		if (tas2557->isense_enabled || tas2557->vsense_enabled) {

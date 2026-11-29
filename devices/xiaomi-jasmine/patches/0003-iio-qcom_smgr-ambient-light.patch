@@ -1,0 +1,391 @@
+From: revive
+Subject: [PATCH] iio: qcom_smgr: ambient light from proximity/light sensors
+
+The sensor manager reports a proximity/light sensor (LiteOn LTR578 on the
+Mi A2) as one sensor with two data types; only the primary one (proximity)
+was used. Register a qcom-smgr-light device for the secondary data type and
+stream it under its own report ID (sensor ID | 0x80), exposed as a buffered
+intensity_both channel so iio-sensor-proxy uses it as the light sensor.
+Also default every data type to its maximum rate, not only the first.
+---
+diff --git a/drivers/iio/common/qcom_smgr/qcom_smgr.c b/drivers/iio/common/qcom_smgr/qcom_smgr.c
+index c816984..abc7caf 100644
+--- a/drivers/iio/common/qcom_smgr/qcom_smgr.c
++++ b/drivers/iio/common/qcom_smgr/qcom_smgr.c
+@@ -56,6 +56,7 @@ static int qcom_smgr_register_sensor(struct qcom_smgr *smgr,
+ {
+ 	struct platform_device *pdev;
+ 	const char *name;
++	int ret;
+ 
+ 	if (sensor->type == SNS_SMGR_SENSOR_TYPE_UNKNOWN)
+ 		return -ENODEV;
+@@ -69,6 +70,24 @@ static int qcom_smgr_register_sensor(struct qcom_smgr *smgr,
+ 		return PTR_ERR(pdev);
+ 	}
+ 
++	ret = devm_add_action_or_reset(smgr->dev, qcom_smgr_unregister_sensor,
++				       pdev);
++	if (ret)
++		return ret;
++
++	/* The ambient light half of a proximity/light sensor is its secondary data type */
++	if (sensor->type != SNS_SMGR_SENSOR_TYPE_PROX_LIGHT ||
++	    sensor->data_type_count <= SNS_SMGR_DATA_TYPE_SECONDARY)
++		return 0;
++
++	pdev = platform_device_register_data(smgr->dev, "qcom-smgr-light",
++					     sensor->id, &sensor, sizeof(sensor));
++	if (IS_ERR(pdev)) {
++		dev_err(smgr->dev, "Failed to register qcom-smgr-light: %pe\n",
++			pdev);
++		return PTR_ERR(pdev);
++	}
++
+ 	return devm_add_action_or_reset(smgr->dev, qcom_smgr_unregister_sensor,
+ 					pdev);
+ }
+@@ -205,18 +224,30 @@ static int qcom_smgr_request_single_sensor_info(struct qcom_smgr *smgr,
+ 	return 0;
+ }
+ 
++/*
++ * Reports are told apart by their report ID: the sensor ID for the primary data
++ * type, the sensor ID with the top bit set for the secondary one (SMGR sensor
++ * IDs stay below 0x80).
++ */
++#define QCOM_SMGR_SECONDARY_REPORT	0x80
++
++static u8 qcom_smgr_report_id(struct qcom_smgr_sensor *sensor,
++			      enum qcom_smgr_data_type data_type)
++{
++	return data_type == SNS_SMGR_DATA_TYPE_SECONDARY ?
++		       sensor->id | QCOM_SMGR_SECONDARY_REPORT : sensor->id;
++}
++
+ static int qcom_smgr_request_buffering(struct qcom_smgr *smgr,
+ 				       struct qcom_smgr_sensor *sensor,
++				       enum qcom_smgr_data_type data_type,
+ 				       bool enable)
+ {
+ 	struct sns_smgr_buffering_req req = {
+-		/*
+-		 * Reuse sensor ID as a report ID to avoid having to keep track
+-		 * of a separate set of IDs
+-		 */
+-		.report_id = sensor->id,
++		.report_id = qcom_smgr_report_id(sensor, data_type),
+ 		.notify_suspend_valid = false
+ 	};
++	struct qcom_smgr_data_type_item *item = &sensor->data_types[data_type];
+ 	struct sns_smgr_buffering_resp resp = {};
+ 	struct qmi_txn txn;
+ 	u16 sample_rate = 0;
+@@ -238,24 +269,22 @@ static int qcom_smgr_request_buffering(struct qcom_smgr *smgr,
+ 		 * report rate such that every report contains only 1 sample.
+ 		 * This gives us the lowest latency.
+ 		 */
+-		if (sensor->data_types[0].native_sample_rates)
+-			sample_rate = sensor->data_types[0].native_sample_rates
+-					[sensor->data_types[0]
+-						 .native_sample_rate_count - 1];
++		if (item->native_sample_rates)
++			sample_rate = item->native_sample_rates
++					[item->native_sample_rate_count - 1];
+ 
+ 		/*
+ 		 * SMGR may support a lower maximum sample rate than natively
+ 		 * supported by the sensor.
+ 		 */
+-		if (sample_rate == 0 ||
+-		    sample_rate > sensor->data_types[0].max_sample_rate)
+-			sample_rate = sensor->data_types[0].max_sample_rate;
++		if (sample_rate == 0 || sample_rate > item->max_sample_rate)
++			sample_rate = item->max_sample_rate;
+ 
+ 		req.report_rate = sample_rate * SMGR_REPORT_RATE_HZ;
+ 
+ 		req.item_len = 1;
+ 		req.items[0].sensor_id = sensor->id;
+-		req.items[0].data_type = SNS_SMGR_DATA_TYPE_PRIMARY;
++		req.items[0].data_type = data_type;
+ 
+ 		req.items[0].sampling_rate = sample_rate;
+ 
+@@ -299,7 +328,7 @@ static int qcom_smgr_request_buffering(struct qcom_smgr *smgr,
+ 	}
+ 
+ 	/* Keep track of requested sample rate */
+-	sensor->data_types[0].cur_sample_rate = sample_rate;
++	item->cur_sample_rate = sample_rate;
+ 
+ 	return 0;
+ }
+@@ -314,16 +343,22 @@ static void qcom_smgr_buffering_report_handler(struct qmi_handle *hdl,
+ 	struct sns_smgr_buffering_report_ind *ind =
+ 		(struct sns_smgr_buffering_report_ind *)data;
+ 	struct qcom_smgr_sensor *sensor;
++	struct iio_dev *iio_dev;
+ 	u8 i;
+ 
+ 	for (i = 0; i < smgr->sensor_count; ++i) {
+ 		sensor = &smgr->sensors[i];
+ 
+ 		/* Find sensor matching report */
+-		if (sensor->id != ind->report_id)
++		if (ind->report_id == sensor->id)
++			iio_dev = sensor->iio_dev;
++		else if (ind->report_id ==
++			 qcom_smgr_report_id(sensor, SNS_SMGR_DATA_TYPE_SECONDARY))
++			iio_dev = sensor->secondary_iio_dev;
++		else
+ 			continue;
+ 
+-		if (!sensor->iio_dev)
++		if (!iio_dev)
+ 			/* Corresponding driver was unloaded. Ignore remaining reports. */
+ 			return;
+ 
+@@ -331,7 +366,7 @@ static void qcom_smgr_buffering_report_handler(struct qmi_handle *hdl,
+ 		 * Since we are matching report rate with sample rate, we only
+ 		 * get a single sample in every report.
+ 		 */
+-		iio_push_to_buffers_with_timestamp(sensor->iio_dev,
++		iio_push_to_buffers_with_timestamp(iio_dev,
+ 						   ind->samples[0].values,
+ 						   ind->metadata.timestamp);
+ 
+@@ -356,7 +391,7 @@ static int qcom_smgr_sensor_postenable(struct iio_dev *iio_dev)
+ 	struct qcom_smgr_iio_priv *priv = iio_priv(iio_dev);
+ 	struct qcom_smgr_sensor *sensor = priv->sensor;
+ 
+-	return qcom_smgr_request_buffering(smgr, sensor, true);
++	return qcom_smgr_request_buffering(smgr, sensor, priv->data_type, true);
+ }
+ 
+ static int qcom_smgr_sensor_postdisable(struct iio_dev *iio_dev)
+@@ -365,7 +400,7 @@ static int qcom_smgr_sensor_postdisable(struct iio_dev *iio_dev)
+ 	struct qcom_smgr_iio_priv *priv = iio_priv(iio_dev);
+ 	struct qcom_smgr_sensor *sensor = priv->sensor;
+ 
+-	return qcom_smgr_request_buffering(smgr, sensor, false);
++	return qcom_smgr_request_buffering(smgr, sensor, priv->data_type, false);
+ }
+ 
+ const struct iio_buffer_setup_ops qcom_smgr_buffer_ops = {
+@@ -382,7 +417,7 @@ static int qcom_smgr_iio_read_raw(struct iio_dev *iio_dev,
+ 
+ 	switch (mask) {
+ 	case IIO_CHAN_INFO_SAMP_FREQ:
+-		*val = priv->sensor->data_types[0].cur_sample_rate;
++		*val = priv->sensor->data_types[priv->data_type].cur_sample_rate;
+ 		return IIO_VAL_INT;
+ 	case IIO_CHAN_INFO_SCALE:
+ 		switch (chan->type) {
+@@ -433,7 +468,7 @@ static int qcom_smgr_iio_write_raw(struct iio_dev *iio_dev,
+ 
+ 	switch (mask) {
+ 	case IIO_CHAN_INFO_SAMP_FREQ:
+-		priv->sensor->data_types[0].cur_sample_rate = val;
++		priv->sensor->data_types[priv->data_type].cur_sample_rate = val;
+ 
+ 		/*
+ 		 * Send new SMGR buffering request with updated rates
+@@ -455,7 +490,7 @@ static int qcom_smgr_iio_read_avail(struct iio_dev *iio_dev,
+ {
+ 	struct qcom_smgr_iio_priv *priv = iio_priv(iio_dev);
+ 	const int samp_freq_vals[3] = {
+-		1, 1, priv->sensor->data_types[0].cur_sample_rate
++		1, 1, priv->sensor->data_types[priv->data_type].cur_sample_rate
+ 	};
+ 
+ 	switch (mask) {
+@@ -547,8 +582,8 @@ static int qcom_smgr_probe(struct qrtr_device *qdev)
+ 
+ 		for (j = 0; j < smgr->sensors[i].data_type_count; j++) {
+ 			/* Default to maximum sample rate */
+-			smgr->sensors[i].data_types->cur_sample_rate =
+-				smgr->sensors[i].data_types->max_sample_rate;
++			smgr->sensors[i].data_types[j].cur_sample_rate =
++				smgr->sensors[i].data_types[j].max_sample_rate;
+ 
+ 			dev_info(smgr->dev, "0x%02x,%d: %s %s\n",
+ 				smgr->sensors[i].id, j,
+diff --git a/drivers/iio/light/Kconfig b/drivers/iio/light/Kconfig
+index f23bbce..72fe303 100644
+--- a/drivers/iio/light/Kconfig
++++ b/drivers/iio/light/Kconfig
+@@ -573,6 +573,16 @@ config STK3310
+ 	  Choosing M will build the driver as a module. If so, the module
+ 	  will be called stk3310.
+ 
++config IIO_QCOM_SMGR_LIGHT
++	tristate "Qualcomm SSC Sensor Manager Ambient Light Sensor"
++	depends on IIO_QCOM_SMGR
++	select IIO_BUFFER
++	select IIO_KFIFO_BUF
++	help
++	  Say yes here to get support for the ambient light half of
++	  proximity/light sensors connected to a Qualcomm Snapdragon Sensor
++	  Core and accessed through its Sensor Manager service.
++
+ config ST_UVIS25
+ 	tristate "STMicroelectronics UVIS25 sensor driver"
+ 	depends on (I2C || SPI)
+diff --git a/drivers/iio/light/Makefile b/drivers/iio/light/Makefile
+index 64e354c..0998517 100644
+--- a/drivers/iio/light/Makefile
++++ b/drivers/iio/light/Makefile
+@@ -71,6 +71,7 @@ obj-$(CONFIG_VEML6030)		+= veml6030.o
+ obj-$(CONFIG_VEML6040)		+= veml6040.o
+ obj-$(CONFIG_VEML6046X00)	+= veml6046x00.o
+ obj-$(CONFIG_VEML6070)		+= veml6070.o
++obj-$(CONFIG_IIO_QCOM_SMGR_LIGHT)	+= qcom_smgr_light.o
+ obj-$(CONFIG_VEML6075)		+= veml6075.o
+ obj-$(CONFIG_VL6180)		+= vl6180.o
+ obj-$(CONFIG_ZOPT2201)		+= zopt2201.o
+diff --git a/drivers/iio/light/qcom_smgr_light.c b/drivers/iio/light/qcom_smgr_light.c
+new file mode 100644
+index 0000000..d5a88b5
+--- /dev/null
++++ b/drivers/iio/light/qcom_smgr_light.c
+@@ -0,0 +1,113 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Qualcomm Sensor Manager ambient light sensor driver
++ *
++ * Copyright (c) 2022, Yassine Oudjana <y.oudjana@protonmail.com>
++ * Ambient light half, based on the proximity driver.
++ */
++
++#include <linux/mod_devicetable.h>
++#include <linux/platform_device.h>
++#include <linux/iio/buffer.h>
++#include <linux/iio/common/qcom_smgr.h>
++#include <linux/iio/iio.h>
++#include <linux/iio/kfifo_buf.h>
++
++static const struct iio_chan_spec qcom_smgr_light_iio_channels[] = {
++	{
++		/*
++		 * Illuminance in lux * SMGR_VALUE_DIV. Exposed as intensity_both so
++		 * that iio-sensor-proxy uses it as a buffered light sensor.
++		 */
++		.type = IIO_INTENSITY,
++		.modified = 1,
++		.channel2 = IIO_MOD_LIGHT_BOTH,
++		.scan_index = 0,
++		.scan_type = {
++			.sign = 'u',
++			.realbits = 32,
++			.storagebits = 32,
++			.endianness = IIO_LE,
++		},
++		.info_mask_separate = BIT(IIO_CHAN_INFO_SCALE) |
++				      BIT(IIO_CHAN_INFO_SAMP_FREQ)
++	},
++	{
++		.type = IIO_TIMESTAMP,
++		.channel = -1,
++		.scan_index = 3,
++		.scan_type = {
++			.sign = 'u',
++			.realbits = 32,
++			.storagebits = 64,
++			.endianness = IIO_LE,
++		},
++	},
++};
++
++static int qcom_smgr_light_probe(struct platform_device *pdev)
++{
++	struct iio_dev *iio_dev;
++	struct qcom_smgr_iio_priv *priv;
++	int ret;
++
++	iio_dev = devm_iio_device_alloc(&pdev->dev, sizeof(*priv));
++	if (!iio_dev)
++		return -ENOMEM;
++
++	priv = iio_priv(iio_dev);
++	priv->sensor = *(struct qcom_smgr_sensor **)pdev->dev.platform_data;
++	priv->data_type = SNS_SMGR_DATA_TYPE_SECONDARY;
++	priv->sensor->secondary_iio_dev = iio_dev;
++
++	iio_dev->name = "qcom-smgr-light";
++	iio_dev->info = &qcom_smgr_iio_info;
++	iio_dev->channels = qcom_smgr_light_iio_channels;
++	iio_dev->num_channels = ARRAY_SIZE(qcom_smgr_light_iio_channels);
++
++	ret = devm_iio_kfifo_buffer_setup(&pdev->dev, iio_dev,
++					  &qcom_smgr_buffer_ops);
++	if (ret) {
++		dev_err(&pdev->dev, "Failed to setup buffer: %pe\n",
++			ERR_PTR(ret));
++		return ret;
++	}
++
++	ret = devm_iio_device_register(&pdev->dev, iio_dev);
++	if (ret) {
++		dev_err(&pdev->dev, "Failed to register IIO device: %pe\n",
++			ERR_PTR(ret));
++		return ret;
++	}
++
++	platform_set_drvdata(pdev, priv->sensor);
++
++	return 0;
++}
++
++static void qcom_smgr_light_remove(struct platform_device *pdev)
++{
++	struct qcom_smgr_sensor *sensor = platform_get_drvdata(pdev);
++
++	sensor->secondary_iio_dev = NULL;
++}
++
++static const struct platform_device_id qcom_smgr_light_ids[] = {
++	{ .name = "qcom-smgr-light" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(platform, qcom_smgr_light_ids);
++
++static struct platform_driver qcom_smgr_light_driver = {
++	.probe = qcom_smgr_light_probe,
++	.remove = qcom_smgr_light_remove,
++	.driver	= {
++		.name = "qcom_smgr_light",
++	},
++	.id_table = qcom_smgr_light_ids,
++};
++module_platform_driver(qcom_smgr_light_driver);
++
++MODULE_AUTHOR("Yassine Oudjana <y.oudjana@protonmail.com>");
++MODULE_DESCRIPTION("Qualcomm Sensor Manager ambient light sensor driver");
++MODULE_LICENSE("GPL");
+diff --git a/include/linux/iio/common/qcom_smgr.h b/include/linux/iio/common/qcom_smgr.h
+index 756cb83..4ab3611 100644
+--- a/include/linux/iio/common/qcom_smgr.h
++++ b/include/linux/iio/common/qcom_smgr.h
+@@ -45,16 +45,19 @@ struct qcom_smgr_sensor {
+ 
+ 	u8 data_type_count;
+ 	/*
+-	 * Only SNS_SMGR_DATA_TYPE_PRIMARY is used at the moment, but we store
+-	 * SNS_SMGR_DATA_TYPE_SECONDARY when available as well for future use.
++	 * SNS_SMGR_DATA_TYPE_PRIMARY feeds iio_dev. SNS_SMGR_DATA_TYPE_SECONDARY
++	 * feeds secondary_iio_dev where a driver uses it (the ambient light half
++	 * of a proximity/light sensor).
+ 	 */
+ 	struct qcom_smgr_data_type_item *data_types;
+ 
+ 	struct iio_dev *iio_dev;
++	struct iio_dev *secondary_iio_dev;
+ };
+ 
+ struct qcom_smgr_iio_priv {
+ 	struct qcom_smgr_sensor *sensor;
++	enum qcom_smgr_data_type data_type;
+ };
+ 
+ extern const struct iio_buffer_setup_ops qcom_smgr_buffer_ops;
