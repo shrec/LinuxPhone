@@ -1,0 +1,2 @@
+// Re-apply revive's Firefox defaults after a package upgrade (see /usr/local/sbin/revive-firefox-defaults).
+DPkg::Post-Invoke { "/usr/local/sbin/revive-firefox-defaults"; };

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Firefox's mobile config (firefox-esr-mobile-config) puts the address bar and tabs at the bottom, and
+# sets that default from its own startup script, after every pref file and policy, and enterprise policies
+# may not touch its mcf.* prefs. So revive flips the default in that script itself: at image build and
+# after every dpkg run (apt hook), so a package upgrade does not bring the bottom bar back. Users can still
+# change it in about:mobile.
+f=/usr/lib/mobile-config-firefox/boot.sys.mjs
+[ -f "$f" ] && sed -i "s/defaultPref('mcf.toolbar.positionOnTop', false)/defaultPref('mcf.toolbar.positionOnTop', true)/" "$f"
+exit 0

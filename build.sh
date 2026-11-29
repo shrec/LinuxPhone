@@ -58,6 +58,7 @@ mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free
       useradd -m -s /bin/bash -G sudo,netdev phone; echo phone:1234 | chpasswd
       rm -f /etc/ssh/ssh_host_*
       glib-compile-schemas /usr/share/glib-2.0/schemas
+      /usr/local/sbin/revive-firefox-defaults
       systemctl enable systemd-networkd systemd-resolved iwd usb-gadget revive-shell ssh ModemManager ${SERVICES:-}
       systemctl disable getty@tty1'" \
   forky "$R" http://deb.debian.org/debian
