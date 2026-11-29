@@ -19,6 +19,7 @@ class DisplayService : public QObject {
     Q_PROPERTY(bool available READ available CONSTANT)                       // the device has a backlight
     Q_PROPERTY(int percent READ percent NOTIFY percentChanged)               // 0-100
     Q_PROPERTY(bool screenOn READ screenOn NOTIFY screenOnChanged)           // the screen is powered (as last set)
+    Q_PROPERTY(int rotation READ rotation NOTIFY rotationChanged)            // 0, 90, 180 or 270 (as last set)
 public:
     explicit DisplayService(QObject *parent = nullptr);
     ~DisplayService() override;
@@ -26,6 +27,7 @@ public:
     bool available() const { return m_max > 0; }
     int percent() const { return m_percent; }
     bool screenOn() const { return m_screenOn; }
+    int rotation() const { return m_rotation; }
 
     // 0-100; clamped to the 5% floor. The new value shows at once, the write is throttled.
     Q_INVOKABLE void setPercent(int percent);
@@ -36,10 +38,15 @@ public:
     // Screen power (DPMS). toggleScreen() flips it; setScreenOn() does nothing when already in that state.
     Q_INVOKABLE void toggleScreen();
     Q_INVOKABLE void setScreenOn(bool on);
+    // Turns the screen: 0 (portrait), 90, 180 or 270 degrees; anything else is ignored. The compositor is
+    // always told (also when `rotation` already has that value), so the shell can re-apply its portrait
+    // default after a restart; `rotationChanged` only fires on a change.
+    Q_INVOKABLE void setRotation(int degrees);
 
 signals:
     void percentChanged();
     void screenOnChanged();
+    void rotationChanged();
 
 private:
     void send(int value);
@@ -52,5 +59,6 @@ private:
     bool m_hasPending = false;
     int m_pending = 0;
     bool m_screenOn = true;
+    int m_rotation = 0;
     QTimer m_throttle;
 };

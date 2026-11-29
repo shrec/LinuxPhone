@@ -208,6 +208,26 @@ private slots:
         const DeviceProfile p = parseDeviceProfile("{\"wifi\": \"iwd\", \"modem\": {\"backend\": 7}}");
         QVERIFY(p == DeviceProfile());
     }
+    void parsesTheDisplayOutputAndOrientationKeys() {
+        const DeviceProfile p = parseDeviceProfile(
+            "{\"display\": {\"output\": \" DSI-1 \"}, \"orientation\": {\"backend\": \"iio-sensor-proxy\", \"bottom_up\": true}}");
+        QCOMPARE(p.displayOutput, QString("DSI-1"));
+        QCOMPARE(p.orientationBackend, QString("iio-sensor-proxy"));
+        QVERIFY(p.orientationBottomUp);
+        QVERIFY(p != DeviceProfile());
+    }
+    void orientationDefaultsIgnoreBottomUp() {
+        const DeviceProfile p = parseDeviceProfile("{\"orientation\": {\"backend\": \"iio-sensor-proxy\"}}");
+        QVERIFY(!p.orientationBottomUp);
+        QVERIFY(p.displayOutput.isEmpty());
+        QVERIFY(!DeviceProfile().orientationBottomUp);
+    }
+    void orientationAndOutputWrongTypesAreIgnored() {
+        const DeviceProfile p = parseDeviceProfile(
+            "{\"display\": {\"output\": 3}, \"orientation\": {\"backend\": [1], \"bottom_up\": \"yes\"}}");
+        QVERIFY(p == DeviceProfile());
+        QVERIFY(parseDeviceProfile("{\"orientation\": \"iio-sensor-proxy\"}") == DeviceProfile());
+    }
 
     // Backlight discovery with a temp directory standing in for /sys/class/backlight.
     void noBacklightGivesAnInvalidDevice() {

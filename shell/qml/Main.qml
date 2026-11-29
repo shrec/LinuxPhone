@@ -200,4 +200,26 @@ QtObject {
         target: Audio
         function onVolumeUpdated() { volumeOsd.show() }
     }
+
+    // Policy: auto-rotation. Orientation only reports how the phone is held and Display turns the
+    // screen; this is what ties them together. Locked (the default, kept in QSettings by Orientation) the
+    // screen stays portrait. Unlocked, the accelerometer is claimed (only then: it sleeps otherwise) and
+    // the screen follows Orientation.rotation once the phone has been held still for 500 ms. A rotation
+    // of -1 (unknown, or bottom-up, which is ignored) keeps the current one. The layer-shell windows are
+    // anchored to the output edges, so they resize by themselves when the output turns.
+    readonly property int wantedRotation: Orientation.locked ? 0 : Orientation.rotation
+    onWantedRotationChanged: rotateDebounce.restart()
+    property Binding rotationClaim: Binding {
+        target: Orientation
+        property: "active"
+        value: !Orientation.locked
+    }
+    property Timer rotateDebounce: Timer {
+        interval: 500
+        onTriggered: if (root.wantedRotation >= 0 && root.wantedRotation !== Display.rotation) Display.setRotation(root.wantedRotation)
+    }
+    // Start-up: the screen goes back to portrait, also when the compositor kept a transform from before
+    // the shell restarted (Display.rotation starts at 0 and cannot know it). Unlocked, the first orientation
+    // reading then turns it again if the phone is held sideways.
+    Component.onCompleted: Display.setRotation(0)
 }

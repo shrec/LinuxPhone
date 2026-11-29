@@ -14,7 +14,7 @@ target_link_libraries(revive_system_core PUBLIC revive_core)
 if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS DBus)
 qt_add_library(revive_system_linux STATIC linuxbackends.h linuxbackends.cpp
-    iwdbackend.h iwdbackend.cpp modembackend.h modembackend.cpp)
+    iwdbackend.h iwdbackend.cpp modembackend.h modembackend.cpp sensorproxybackend.h sensorproxybackend.cpp)
 target_link_libraries(revive_system_linux PUBLIC revive_system_core Qt6::DBus)
 
 qt_add_qml_module(revive_system
@@ -24,6 +24,7 @@ qt_add_qml_module(revive_system
     SOURCES batteryservice.h batteryservice.cpp systemstatsservice.h systemstatsservice.cpp
             displayservice.h displayservice.cpp powerservice.h powerservice.cpp
             keysservice.h keysservice.cpp audioservice.h audioservice.cpp
-            wifiservice.h wifiservice.cpp modemservice.h modemservice.cpp)
+            wifiservice.h wifiservice.cpp modemservice.h modemservice.cpp
+            orientationservice.h orientationservice.cpp)
 target_link_libraries(revive_system PUBLIC revive_system_core revive_system_linux Qt6::Qml)
 endif()

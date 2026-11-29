@@ -17,11 +17,12 @@ Item {
     }
 
     // Dock taps reuse the grid's launch signal, so Main's activate-or-launch path serves both.
+    // Centred and at most 480 px wide: in landscape it must not stretch over the whole screen.
     Dock {
         id: dock
         z: 1  // its toast rises over the grid's bottom rows
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom
-                  leftMargin: 12; rightMargin: 12; bottomMargin: 8 }  // the home strip's exclusion zone already keeps the launcher above it
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 8 }  // the home strip's exclusion zone already keeps the launcher above it
+        width: Math.min(parent.width - 24, 480)
         onLaunch: (appId) => root.launch(appId)
     }
 
@@ -30,7 +31,9 @@ Item {
         anchors { top: clock.bottom; bottom: dock.top; left: parent.left; right: parent.right
                   leftMargin: 12; rightMargin: 12; bottomMargin: 8 }
         clip: true
-        cellWidth: width / 4
+        // Four columns in portrait, eight in landscape (the same tile size, twice the width).
+        readonly property int columns: root.width > root.height ? 8 : 4
+        cellWidth: width / columns
         cellHeight: cellWidth + 22
         model: AppModel
         delegate: Item {

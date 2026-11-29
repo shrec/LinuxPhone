@@ -2,6 +2,7 @@
 #include "backlight.h"
 #include "backends.h"
 #include "linuxbackends.h"
+#include "orientation.h"
 
 static const int kThrottleMs = 50;
 
@@ -87,4 +88,15 @@ void DisplayService::setScreenOn(bool on)
     m_screenOn = on;
     m_backend->setScreenPower(on);
     emit screenOnChanged();
+}
+
+void DisplayService::setRotation(int degrees)
+{
+    if (!isValidRotation(degrees))
+        return;
+    m_backend->setRotation(degrees);
+    if (degrees == m_rotation)
+        return;
+    m_rotation = degrees;
+    emit rotationChanged();
 }

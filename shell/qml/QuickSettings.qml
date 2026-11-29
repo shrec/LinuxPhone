@@ -16,7 +16,8 @@ Item {
     // here, not in the delegate, so a rebuilt list does not lose them.
     property string askPath: ""
     property string passText: ""
-    readonly property int maxHeight: 520
+    // Never taller than the window: in landscape the screen is only about 360 px high.
+    readonly property int maxHeight: Math.min(520, Math.max(200, shade.height))
     readonly property real panelHeight: panel.height
 
     signal closeRequested()
@@ -250,7 +251,7 @@ Item {
             }
         }
 
-        // Theme and language chips: each cycles to the next entry on tap.
+        // Theme and language chips (each cycles to the next entry on tap) and the rotation lock chip.
         Item {
             id: chipRow
             anchors { top: brightnessRow.bottom; left: parent.left; right: parent.right }
@@ -260,7 +261,8 @@ Item {
                 id: chips
                 anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
                 spacing: 8
-                readonly property real chipWidth: (shade.width - 24 - spacing) / 2
+                readonly property real rotateWidth: 112
+                readonly property real chipWidth: Math.max(60, (shade.width - 24 - 2 * spacing - rotateWidth) / 2)
 
                 Rectangle {
                     width: chips.chipWidth; height: 32
@@ -300,6 +302,27 @@ Item {
                             const codes = LanguageModel.languages
                             LanguageModel.setLanguage(codes[(codes.indexOf(LanguageModel.current) + 1) % codes.length])
                         }
+                    }
+                }
+
+                // Rotation lock: tap toggles. Locked (default) keeps the screen in portrait; auto follows
+                // the accelerometer. Dimmed while the device reports no accelerometer.
+                Rectangle {
+                    width: chips.rotateWidth; height: 32
+                    color: Orientation.locked ? "transparent" : Theme.accent
+                    border { width: 1; color: Orientation.locked ? Theme.dim : Theme.accent }
+                    opacity: Orientation.available ? 1.0 : 0.4
+                    Text {
+                        anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: qsTr("rotate") + " " + (Orientation.locked ? qsTr("locked") : qsTr("auto"))
+                        color: Orientation.locked ? Theme.text : Theme.background
+                        font { family: Theme.mono; pixelSize: 12 }
+                    }
+                    TapHandler {
+                        enabled: Orientation.available
+                        onTapped: Orientation.locked = !Orientation.locked
                     }
                 }
             }

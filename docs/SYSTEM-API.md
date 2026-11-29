@@ -26,16 +26,17 @@ QML                    Battery.percent, Display.percent, Wifi.bars, Modem.state 
   |
 front class            BatteryService, SystemStatsService, DisplayService,  shell/system/*service.*
   |                    PowerService, KeysService, AudioService,
-  |                    WifiService, ModemService
+  |                    WifiService, ModemService, OrientationService
   |                    QML_SINGLETON, Q_PROPERTYs, timers, throttling, change detection
 backend interface      BatteryBackend, SystemStatsBackend, DisplayBackend,  shell/system/backend.h
   |                    PowerBackend, KeysBackend, AudioBackend,
-  |                    WifiBackend, ModemBackend
+  |                    WifiBackend, ModemBackend, OrientationBackend
 backend                PowerSupplyBatteryBackend, ProcSystemStatsBackend    shell/system/backends.*
   |                    LogindDisplayBackend, LogindPowerBackend,            shell/system/linuxbackends.*
   |                    EvdevKeysBackend, WpctlAudioBackend,
   |                    IwdWifiBackend                                       shell/system/iwdbackend.*
   |                    ModemManagerBackend                                  shell/system/modembackend.*
+  |                    SensorProxyBackend                                   shell/system/sensorproxybackend.*
   |                    picked by createBatteryBackend(profile) ...
 device profile         /etc/revive/device.json (optional)                   shell/src/deviceprofile.*
 ```
@@ -59,12 +60,13 @@ broken file means everything is auto-detected (a broken file logs a warning).
 {
     "battery": { "backend": "power_supply", "name": "qcom-battery" },
     "stats":   { "backend": "proc" },
-    "display": { "backend": "logind", "backlight": "ae94000.dsi.0" },
+    "display": { "backend": "logind", "backlight": "ae94000.dsi.0", "output": "DSI-1" },
     "power":   { "backend": "logind" },
     "keys":    ["gpio-keys", "pm8941_pwrkey"],
     "audio":   { "backend": "wpctl" },
     "wifi":    { "backend": "iwd" },
-    "modem":   { "backend": "modemmanager" }
+    "modem":   { "backend": "modemmanager" },
+    "orientation": { "backend": "iio-sensor-proxy", "bottom_up": false }
 }
 ```
 
@@ -80,6 +82,9 @@ broken file means everything is auto-detected (a broken file logs a warning).
 | `audio.backend` | audio backend id (the PipeWire default sink through `wpctl`) | `wpctl` |
 | `wifi.backend` | Wi-Fi backend id (iwd over the system D-Bus) | `iwd` |
 | `modem.backend` | modem backend id (ModemManager over the system D-Bus, read-only) | `modemmanager` |
+| `display.output` | `wlr-randr` output name that rotation turns (e.g. `DSI-1`) | the first output `wlr-randr` lists |
+| `orientation.backend` | orientation backend id (iio-sensor-proxy over the system D-Bus) | `iio-sensor-proxy` |
+| `orientation.bottom_up` | JSON boolean; `true` turns the screen 180 degrees for `bottom-up`, `false` ignores it | `false` |
 
 An unknown backend id logs a warning and falls back to the default backend.
 
@@ -103,6 +108,8 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `commit()` | sends a still pending brightness now (call on release) |
 | | `refresh()` | re-reads the device (call when the shade opens); ignored while a write is pending |
 | | `toggleScreen()`, `setScreenOn(bool)` | screen on / off (DPMS); `setScreenOn` does nothing when already in that state |
+| | `rotation` | 0, 90, 180 or 270, as last set (`rotationChanged`) |
+| | `setRotation(int)` | turns the screen with `wlr-randr --output <name> --transform ...`; anything but 0/90/180/270 is ignored; always sent to the compositor |
 | `Power` | `reboot()`, `powerOff()` | restart / power off, asynchronous |
 | | `lastError` | text of the last failed request, `""` otherwise (`lastErrorChanged`) |
 | | `clearError()` | clears `lastError` |
@@ -135,6 +142,11 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `bars` | 0-4 from `signalPercent` (`signalPercentToBars`: 1-25 one bar, 26-50 two, 51-75 three, 76-100 four) |
 | | `registered` | attached to a network (`registered`, `connected`, `connecting`, `disconnecting`) |
 | | `accessTechLabel` | `4G` for `lte`, `3G` for `umts`, `2G` for `gsm`, `5G` for `5gnr`, else `""` |
+| `Orientation` | `available` | the device has an accelerometer |
+| | `orientation` | `normal`, `left-up`, `right-up`, `bottom-up`, `""` when unknown |
+| | `rotation` | screen rotation for it: 0, 90, 270 (180 for `bottom-up` only with `orientation.bottom_up`), -1 = keep the current one |
+| | `active` | writable: claims the accelerometer while true and releases it when false (the sensor sleeps unclaimed) |
+| | `locked` | writable, default `true`, kept in QSettings: the user's rotation lock (the singleton only stores it; `Main.qml` applies it) |
 
 Battery polls every 10 s, and at once when the charger's `online` flag changes (that flag is polled every
 2 s, which is cheap). SystemStats samples every 2 s.
@@ -150,6 +162,37 @@ and re-reads with one asynchronous `GetManagedObjects`; a 30 s timer only catche
 Measured on the Mi A2 (2026-11-29) with no SIM detected yet: `available` true, `state` `failed`,
 `failedReason` `sim-missing`, `simPresent` false. The status bar then shows the dimmed, slashed cellular
 icon, and quick settings say "no SIM" ("SIM არ არის" in Georgian).
+
+### Orientation and screen rotation
+
+`Orientation` reports how the phone is held; `Display.rotation` / `Display.setRotation(degrees)` turn the
+screen. Neither decides anything: the policy ("follow the sensor unless locked") is in `Main.qml`.
+
+- **Sensor.** The `iio-sensor-proxy` backend (`shell/system/sensorproxybackend.*`) talks to
+  `net.hadess.SensorProxy` on the system bus with asynchronous QtDBus: `GetAll` for `HasAccelerometer` and
+  `AccelerometerOrientation`, and `PropertiesChanged` after that. On the Mi A2 the accelerometer is a BOSCH
+  BMI120 behind `qcom-smgr-accel` (a buffer-only IIO device) and the proxy reports `normal`, `left-up`,
+  `right-up`, `bottom-up`.
+- **Claiming.** The sensor only measures while somebody holds a claim, so the backend calls
+  `ClaimAccelerometer` when `Orientation.active` becomes true and `ReleaseAccelerometer` when it becomes
+  false, and claims again if the proxy restarts. `Main.qml` binds `active` to `!Orientation.locked`: with
+  the (default) lock on, the accelerometer is never claimed. A claim needs an active local session (or
+  root); the shell runs in the seat's session.
+- **Mapping.** `rotationForOrientation(name, allowBottomUp)` in `shell/src/orientation.*` is pure and
+  unit-tested (`tst_orientation`): `normal` 0, `left-up` 90, `right-up` 270, `bottom-up` 180 when
+  `orientation.bottom_up` is true, else -1 (ignored, so the screen does not flip when the phone is picked
+  up); `""`, `undefined` and unknown names are -1. `Orientation.rotation` is that value; -1 means "keep
+  the current rotation".
+- **Turning the screen.** `Display.setRotation(degrees)` accepts 0, 90, 180, 270 and runs
+  `wlr-randr --output <name> --transform <normal|90|180|270>` (`QProcess` with an argument list, no
+  shell). `<name>` is `display.output` from the profile, else the first output `wlr-randr` lists (looked
+  up once; DSI-1 on the Mi A2). The call is always sent, even when `rotation` already has that value;
+  `rotationChanged` only fires on a change. `wlr-randr` is part of the rootfs (`build.sh`).
+- **Policy and lock.** `Main.qml` waits 500 ms after `Orientation.rotation` changes before it calls
+  `Display.setRotation`. `Orientation.locked` (default `true`) is the user's choice, kept in `QSettings`
+  (`revive/shell`, `rotationLocked`); locked means portrait, and the quick settings "rotate locked / auto"
+  chip toggles it. The shell windows are anchored to the output edges, so they follow the new size; the
+  launcher shows eight columns in landscape and the quick settings panel never grows taller than its window.
 
 `HardwareKeys` only reports the hardware keys; it never grabs the devices, so the compositor keeps seeing them.
 What a key means is policy and stays in the shell. `Main.qml` wires it:
@@ -206,7 +249,7 @@ without a display. The QML module itself (`revive_system`) is only built with th
 
 | capability | today |
 | --- | --- |
-| sensors | not implemented yet |
+| other sensors (light, proximity, compass) | not implemented yet; the accelerometer is `Orientation` |
 | notifications | not implemented yet |
 | Bluetooth | not implemented yet |
 | GPS | not implemented yet |

@@ -45,6 +45,7 @@ DeviceProfile parseDeviceProfile(const QByteArray &json, QString *error)
     const QJsonObject display = root.value(QLatin1String("display")).toObject();
     p.displayBackend = stringKey(display, "backend");
     p.displayBacklight = stringKey(display, "backlight");
+    p.displayOutput = stringKey(display, "output");
     const QJsonObject power = root.value(QLatin1String("power")).toObject();
     p.powerBackend = stringKey(power, "backend");
     const QJsonObject audio = root.value(QLatin1String("audio")).toObject();
@@ -53,6 +54,10 @@ DeviceProfile parseDeviceProfile(const QByteArray &json, QString *error)
     p.wifiBackend = stringKey(wifi, "backend");
     const QJsonObject modem = root.value(QLatin1String("modem")).toObject();
     p.modemBackend = stringKey(modem, "backend");
+    const QJsonObject orientation = root.value(QLatin1String("orientation")).toObject();
+    p.orientationBackend = stringKey(orientation, "backend");
+    const QJsonValue bottomUp = orientation.value(QLatin1String("bottom_up"));
+    p.orientationBottomUp = bottomUp.isBool() && bottomUp.toBool();
     // "keys" is a list of device names; entries that are not non-empty strings are skipped.
     const QJsonArray keys = root.value(QLatin1String("keys")).toArray();
     for (const QJsonValue &v : keys) {

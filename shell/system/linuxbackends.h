@@ -14,18 +14,26 @@
 // and lives in its own library (revive_system_linux). The ids are what device.json selects.
 
 // Display: brightness through systemd-logind (Session.SetBrightness, lets the active session write the
-// backlight without root), screen power through `wlopm --on/--off *` (DPMS under phoc).
+// backlight without root), screen power through `wlopm --on/--off *` (DPMS under phoc), rotation through
+// `wlr-randr --output <name> --transform <t>`. `output` is the wlr-randr output name; empty = the first
+// output `wlr-randr` lists (looked up on the first rotation).
 class LogindDisplayBackend : public QObject, public DisplayBackend {
 public:
-    explicit LogindDisplayBackend(const BacklightDevice &device, QObject *parent = nullptr);
+    explicit LogindDisplayBackend(const BacklightDevice &device, const QString &output = QString(), QObject *parent = nullptr);
     QString id() const override { return QStringLiteral("logind"); }
     int maxBrightness() const override { return m_device.max; }
     int readBrightness() override;
     void writeBrightness(int value) override;
     void setScreenPower(bool on) override;
+    void setRotation(int degrees) override;
 
 private:
+    void applyTransform(const QString &transform);
+
     BacklightDevice m_device;
+    QString m_output;
+    bool m_resolving = false;      // a `wlr-randr` listing is running
+    QString m_pendingTransform;    // the latest transform asked for while resolving
 };
 
 // Power: Manager.Reboot / PowerOff on the system bus, interactive=false (never ask polkit for a password).
@@ -92,3 +100,5 @@ std::unique_ptr<AudioBackend> createAudioBackend(const DeviceProfile &profile);
 std::unique_ptr<WifiBackend> createWifiBackend(const DeviceProfile &profile);
 // profile.modemBackend: "" or "modemmanager" (ModemManager over the system bus; modembackend.cpp).
 std::unique_ptr<ModemBackend> createModemBackend(const DeviceProfile &profile);
+// profile.orientationBackend: "" or "iio-sensor-proxy" (net.hadess.SensorProxy over the system bus; sensorproxybackend.cpp).
+std::unique_ptr<OrientationBackend> createOrientationBackend(const DeviceProfile &profile);

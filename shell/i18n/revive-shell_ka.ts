@@ -138,6 +138,18 @@
         <source>searching</source>
         <translation>ძებნა...</translation>
     </message>
+    <message>
+        <source>rotate</source>
+        <translation>ბრუნვა</translation>
+    </message>
+    <message>
+        <source>locked</source>
+        <translation>ჩაკეტილი</translation>
+    </message>
+    <message>
+        <source>auto</source>
+        <translation>ავტო</translation>
+    </message>
 </context>
 <context>
     <name>VolumeOsd</name>

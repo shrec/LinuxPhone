@@ -1,4 +1,5 @@
 #include "linuxbackends.h"
+#include "orientation.h"
 #include "volume.h"
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -24,8 +25,8 @@ static const int kPowerCallTimeoutMs = 10000;
 
 // ---- Display ----------------------------------------------------------------------------------------
 
-LogindDisplayBackend::LogindDisplayBackend(const BacklightDevice &device, QObject *parent)
-    : QObject(parent), m_device(device)
+LogindDisplayBackend::LogindDisplayBackend(const BacklightDevice &device, const QString &output, QObject *parent)
+    : QObject(parent), m_device(device), m_output(output)
 {
 }
 
@@ -57,6 +58,53 @@ void LogindDisplayBackend::setScreenPower(bool on)
 {
     // Argument list, no shell: the "*" goes to wlopm as is (all outputs).
     QProcess::startDetached(QStringLiteral("wlopm"), {on ? QStringLiteral("--on") : QStringLiteral("--off"), QStringLiteral("*")});
+}
+
+void LogindDisplayBackend::setRotation(int degrees)
+{
+    if (!isValidRotation(degrees)) {
+        qWarning() << "display: invalid rotation" << degrees;
+        return;
+    }
+    const QString transform = transformForRotation(degrees);
+    if (!m_output.isEmpty()) {
+        applyTransform(transform);
+        return;
+    }
+
+    // No output configured: take the first one `wlr-randr` lists, once. Requests that arrive while the
+    // listing runs only keep the latest transform.
+    m_pendingTransform = transform;
+    if (m_resolving)
+        return;
+    m_resolving = true;
+    auto *list = new QProcess(this);
+    connect(list, &QProcess::finished, this, [this, list]() {
+        const QString name = firstWlrRandrOutput(QString::fromUtf8(list->readAllStandardOutput()));
+        list->deleteLater();
+        m_resolving = false;
+        if (name.isEmpty()) {
+            qWarning() << "display: wlr-randr lists no output, cannot rotate";
+            return;
+        }
+        m_output = name;
+        applyTransform(m_pendingTransform);
+    });
+    connect(list, &QProcess::errorOccurred, this, [this, list](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        qWarning() << "display: wlr-randr failed to start";
+        list->deleteLater();
+        m_resolving = false;
+    });
+    list->start(QStringLiteral("wlr-randr"), QStringList());
+}
+
+void LogindDisplayBackend::applyTransform(const QString &transform)
+{
+    // Argument list, no shell.
+    QProcess::startDetached(QStringLiteral("wlr-randr"),
+                            {QStringLiteral("--output"), m_output, QStringLiteral("--transform"), transform});
 }
 
 // ---- Power ------------------------------------------------------------------------------------------
@@ -255,7 +303,7 @@ std::unique_ptr<DisplayBackend> createDisplayBackend(const DeviceProfile &profil
 {
     if (!profile.displayBackend.isEmpty() && profile.displayBackend != QLatin1String("logind"))
         qWarning() << "unknown display backend" << profile.displayBackend << "- using logind";
-    return std::make_unique<LogindDisplayBackend>(findBacklightDevice(backlightRoot, profile.displayBacklight));
+    return std::make_unique<LogindDisplayBackend>(findBacklightDevice(backlightRoot, profile.displayBacklight), profile.displayOutput);
 }
 
 std::unique_ptr<PowerBackend> createPowerBackend(const DeviceProfile &profile)

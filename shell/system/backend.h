@@ -44,6 +44,29 @@ public:
     virtual void writeBrightness(int value) = 0;
     // Switches the screen on or off (DPMS). Asynchronous, fire-and-forget.
     virtual void setScreenPower(bool on) = 0;
+    // Turns the screen: degrees is 0, 90, 180 or 270 (isValidRotation). Asynchronous, fire-and-forget;
+    // a failure is logged, never thrown.
+    virtual void setRotation(int degrees) = 0;
+};
+
+// Device orientation (accelerometer): what the sensor reports, nothing about what the screen should do
+// (the mapping lives in orientation.h, the policy in the shell).
+struct OrientationState {
+    bool available = false;  // the device has an accelerometer
+    QString orientation;     // "normal", "left-up", "right-up", "bottom-up"; "" when unknown
+};
+
+// Orientation backend. Never throws; the state is pushed through `onState` after start() and after
+// every change. The sensor is only powered while it is claimed (setActive(true)), so claim it only
+// while someone listens.
+class OrientationBackend {
+public:
+    virtual ~OrientationBackend() = default;
+    virtual QString id() const = 0;
+    // Starts watching; call once. `onState` is called from the event loop.
+    virtual void start(std::function<void(const OrientationState &state)> onState) = 0;
+    // Claims (true) or releases (false) the accelerometer.
+    virtual void setActive(bool active) = 0;
 };
 
 // Restart and power off. Asynchronous: `done` is called later from the event loop with an empty
