@@ -47,14 +47,15 @@ More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
 |---|---|
 | Boot | mainline Linux 7.2 ([sdm660-mainline](https://github.com/sdm660-mainline/linux)), Debian forky arm64, systemd |
 | Display and touch | panel, touchscreen, GPU (Adreno 512, Mesa freedreno), brightness |
-| Shell | phoc (wlroots) + revive-shell (Qt 6 / QML): home screen, launcher, dock, status bar with CPU/RAM/battery, pull-down quick settings, swipe-up home gesture |
+| Shell | phoc (wlroots) + revive-shell (Qt 6 / QML): home screen, launcher, dock, status bar with CPU/RAM/battery, pull-down quick settings, swipe-up home gesture, auto-rotation |
 | Input | on-screen keyboard (phosh-osk-stevia), power key screen on/off, volume keys |
 | Network | Wi-Fi (iwd) with scan and connect in the shade, USB network + SSH to a PC |
 | Audio | speaker (TAS2557), earpiece/headphone paths, microphones, PipeWire |
-| Apps | any Debian app; GNOME Calls, Chats, Contacts, foot preinstalled |
+| Apps | any Debian app; Firefox (mobile layout), GNOME Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, foot preinstalled |
 | Themes and languages | JSON theme files (dark, light) and Qt translations (English, Georgian), switched live |
-| Modem | boots and stays up (diag-router + IPA v2.6L), ModemManager sees it; SIM not detected yet |
+| Modem | SIM (dual-SIM, first card used), registers on LTE; outgoing and incoming calls connect, but call audio is missing (needs q6voice); mobile data not working yet (IPA v2.6L data path) |
 | Updates | `./flash.sh` reboots the phone to fastboot over SSH and reflashes it, no button presses |
+| Memory | about 1 GB used of 4 GB with the shell, keyboard, Calls and Contacts services running and no app open |
 
 | Device | Codename | Kernel | Status |
 |---|---|---|---|
