@@ -69,6 +69,26 @@ public:
     virtual void setActive(bool active) = 0;
 };
 
+// Ambient light: what the light sensor reports, nothing about what the screen should do (the mapping lives
+// in autobrightness.h, the policy in the shell).
+struct AmbientLightState {
+    bool available = false;  // the device has a light sensor
+    double lux = -1.0;       // illuminance in lux; -1 while unknown (not claimed, or nothing read yet)
+};
+
+// Ambient light backend. Never throws; the state is pushed through `onState` after start() and after every
+// change. The sensor is only powered while it is claimed (setActive(true)), so claim it only while
+// someone listens; while released `lux` is -1.
+class AmbientLightBackend {
+public:
+    virtual ~AmbientLightBackend() = default;
+    virtual QString id() const = 0;
+    // Starts watching; call once. `onState` is called from the event loop.
+    virtual void start(std::function<void(const AmbientLightState &state)> onState) = 0;
+    // Claims (true) or releases (false) the light sensor.
+    virtual void setActive(bool active) = 0;
+};
+
 // Restart and power off. Asynchronous: `done` is called later from the event loop with an empty
 // string on success or the error text.
 class PowerBackend {

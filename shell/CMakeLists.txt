@@ -11,7 +11,7 @@ set(QT_QML_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml)
 qt_add_library(revive_core STATIC src/desktopentry.cpp src/desktopentry.h src/status.cpp src/status.h
     src/wifi.cpp src/wifi.h src/cellular.cpp src/cellular.h src/backlight.cpp src/backlight.h src/volume.cpp src/volume.h
     src/theme.cpp src/theme.h src/deviceprofile.cpp src/deviceprofile.h src/sysstats.cpp src/sysstats.h
-    src/orientation.cpp src/orientation.h)
+    src/orientation.cpp src/orientation.h src/autobrightness.cpp src/autobrightness.h)
 target_include_directories(revive_core PUBLIC src)
 target_link_libraries(revive_core PUBLIC Qt6::Core)  # Core only: tests must run without a window system
 
@@ -49,6 +49,9 @@ add_test(NAME deviceprofile COMMAND tst_deviceprofile)
 qt_add_executable(tst_orientation tests/tst_orientation.cpp)
 target_link_libraries(tst_orientation PRIVATE revive_core Qt6::Test)
 add_test(NAME orientation COMMAND tst_orientation)
+qt_add_executable(tst_autobrightness tests/tst_autobrightness.cpp)
+target_link_libraries(tst_autobrightness PRIVATE revive_core Qt6::Test)
+add_test(NAME autobrightness COMMAND tst_autobrightness)
 
 if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS WaylandClient DBus LinguistTools)
@@ -77,7 +80,7 @@ if(WIN32)
   get_filename_component(_cxx_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
   # Some Windows machines carry other MinGW runtime DLLs in System32, which Windows loads before
   # PATH. Put the matching runtime and Qt DLLs next to the test exe, which is searched first.
-  foreach(_t tst_desktopentry tst_status tst_wifi tst_cellular tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile tst_orientation)
+  foreach(_t tst_desktopentry tst_status tst_wifi tst_cellular tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile tst_orientation tst_autobrightness)
     add_custom_command(TARGET ${_t} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:Qt6::Core> $<TARGET_FILE:Qt6::Gui> $<TARGET_FILE:Qt6::Test>

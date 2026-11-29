@@ -228,6 +228,16 @@ private slots:
         QVERIFY(p == DeviceProfile());
         QVERIFY(parseDeviceProfile("{\"orientation\": \"iio-sensor-proxy\"}") == DeviceProfile());
     }
+    void parsesTheAmbientLightKey() {
+        const DeviceProfile p = parseDeviceProfile("{\"ambientLight\": {\"backend\": \" iio-sensor-proxy \"}}");
+        QCOMPARE(p.ambientLightBackend, QString("iio-sensor-proxy"));
+        QVERIFY(p != DeviceProfile());
+        QVERIFY(DeviceProfile().ambientLightBackend.isEmpty());
+    }
+    void ambientLightWrongTypesAreIgnored() {
+        QVERIFY(parseDeviceProfile("{\"ambientLight\": {\"backend\": 3}}") == DeviceProfile());
+        QVERIFY(parseDeviceProfile("{\"ambientLight\": \"iio-sensor-proxy\"}") == DeviceProfile());
+    }
 
     // Backlight discovery with a temp directory standing in for /sys/class/backlight.
     void noBacklightGivesAnInvalidDevice() {

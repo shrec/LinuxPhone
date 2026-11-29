@@ -10,7 +10,8 @@
 //    "display": {"backend": "logind", "backlight": "ae94000.dsi.0", "output": "DSI-1"}, "power": {"backend": "logind"},
 //    "keys": ["gpio-keys", "pm8941_pwrkey"], "audio": {"backend": "wpctl"},
 //    "wifi": {"backend": "iwd"}, "modem": {"backend": "modemmanager"},
-//    "orientation": {"backend": "iio-sensor-proxy", "bottom_up": false}}
+//    "orientation": {"backend": "iio-sensor-proxy", "bottom_up": false},
+//    "ambientLight": {"backend": "iio-sensor-proxy"}}
 struct DeviceProfile {
     QString batteryBackend;  // "" = auto ("power_supply")
     QString batteryName;     // power_supply directory name; "" = the first supply of type Battery
@@ -25,6 +26,7 @@ struct DeviceProfile {
     QString modemBackend;    // "" = auto ("modemmanager")
     QString orientationBackend;  // "" = auto ("iio-sensor-proxy": net.hadess.SensorProxy over the system bus)
     bool orientationBottomUp = false;  // true: follow the bottom-up orientation (180 degrees); default: ignore it
+    QString ambientLightBackend;  // "" = auto ("iio-sensor-proxy": the light sensor of net.hadess.SensorProxy)
 };
 
 inline bool operator==(const DeviceProfile &a, const DeviceProfile &b)
@@ -34,7 +36,8 @@ inline bool operator==(const DeviceProfile &a, const DeviceProfile &b)
            && a.displayOutput == b.displayOutput
            && a.powerBackend == b.powerBackend && a.keysDevices == b.keysDevices && a.audioBackend == b.audioBackend
            && a.wifiBackend == b.wifiBackend && a.modemBackend == b.modemBackend
-           && a.orientationBackend == b.orientationBackend && a.orientationBottomUp == b.orientationBottomUp;
+           && a.orientationBackend == b.orientationBackend && a.orientationBottomUp == b.orientationBottomUp
+           && a.ambientLightBackend == b.ambientLightBackend;
 }
 inline bool operator!=(const DeviceProfile &a, const DeviceProfile &b) { return !(a == b); }
 

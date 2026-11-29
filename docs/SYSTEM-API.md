@@ -26,17 +26,19 @@ QML                    Battery.percent, Display.percent, Wifi.bars, Modem.state 
   |
 front class            BatteryService, SystemStatsService, DisplayService,  shell/system/*service.*
   |                    PowerService, KeysService, AudioService,
-  |                    WifiService, ModemService, OrientationService
+  |                    WifiService, ModemService, OrientationService,
+  |                    AmbientLightService
   |                    QML_SINGLETON, Q_PROPERTYs, timers, throttling, change detection
 backend interface      BatteryBackend, SystemStatsBackend, DisplayBackend,  shell/system/backend.h
   |                    PowerBackend, KeysBackend, AudioBackend,
-  |                    WifiBackend, ModemBackend, OrientationBackend
+  |                    WifiBackend, ModemBackend, OrientationBackend,
+  |                    AmbientLightBackend
 backend                PowerSupplyBatteryBackend, ProcSystemStatsBackend    shell/system/backends.*
   |                    LogindDisplayBackend, LogindPowerBackend,            shell/system/linuxbackends.*
   |                    EvdevKeysBackend, WpctlAudioBackend,
   |                    IwdWifiBackend                                       shell/system/iwdbackend.*
   |                    ModemManagerBackend                                  shell/system/modembackend.*
-  |                    SensorProxyBackend                                   shell/system/sensorproxybackend.*
+  |                    SensorProxyBackend, SensorProxyLightBackend          shell/system/sensorproxybackend.*
   |                    picked by createBatteryBackend(profile) ...
 device profile         /etc/revive/device.json (optional)                   shell/src/deviceprofile.*
 ```
@@ -66,7 +68,8 @@ broken file means everything is auto-detected (a broken file logs a warning).
     "audio":   { "backend": "wpctl" },
     "wifi":    { "backend": "iwd" },
     "modem":   { "backend": "modemmanager" },
-    "orientation": { "backend": "iio-sensor-proxy", "bottom_up": false }
+    "orientation": { "backend": "iio-sensor-proxy", "bottom_up": false },
+    "ambientLight": { "backend": "iio-sensor-proxy" }
 }
 ```
 
@@ -85,6 +88,7 @@ broken file means everything is auto-detected (a broken file logs a warning).
 | `display.output` | `wlr-randr` output name that rotation turns (e.g. `DSI-1`) | the first output `wlr-randr` lists |
 | `orientation.backend` | orientation backend id (iio-sensor-proxy over the system D-Bus) | `iio-sensor-proxy` |
 | `orientation.bottom_up` | JSON boolean; `true` turns the screen 180 degrees for `bottom-up`, `false` ignores it | `false` |
+| `ambientLight.backend` | ambient light backend id (the light sensor of iio-sensor-proxy over the system D-Bus) | `iio-sensor-proxy` |
 
 An unknown backend id logs a warning and falls back to the default backend.
 
@@ -147,6 +151,12 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `rotation` | screen rotation for it: 0, 90, 270 (180 for `bottom-up` only with `orientation.bottom_up`), -1 = keep the current one |
 | | `active` | writable: claims the accelerometer while true and releases it when false (the sensor sleeps unclaimed) |
 | | `locked` | writable, default `true`, kept in QSettings: the user's rotation lock (the singleton only stores it; `Main.qml` applies it) |
+| `AmbientLight` | `available` | the device has a light sensor |
+| | `lux` | illuminance in lux, -1 when unknown (no sensor, or not claimed) |
+| | `active` | writable: claims the light sensor while true and releases it when false (the sensor sleeps unclaimed) |
+| | `autoBrightness` | writable, kept in QSettings (`autoBrightness`): the user's automatic brightness choice; default `true` when `available`, else `false` (the singleton only stores it; `Main.qml` applies it) |
+| | `brightnessForLux(lux)` | backlight percent 1-100 for a lux value (`brightnessForLux` of `shell/src/autobrightness.h`) |
+| | `shouldChangeBrightness(current, target)` | true when the two percents differ by more than 5 points (smoothing threshold) |
 
 Battery polls every 10 s, and at once when the charger's `online` flag changes (that flag is polled every
 2 s, which is cheap). SystemStats samples every 2 s.
@@ -193,6 +203,38 @@ screen. Neither decides anything: the policy ("follow the sensor unless locked")
   (`revive/shell`, `rotationLocked`); locked means portrait, and the quick settings "rotate locked / auto"
   chip toggles it. The shell windows are anchored to the output edges, so they follow the new size; the
   launcher shows eight columns in landscape and the quick settings panel never grows taller than its window.
+
+### Ambient light and automatic brightness
+
+`AmbientLight` reports how bright it is around the phone; `Display.setPercent` sets the backlight. Neither
+decides anything: the policy ("follow the light while auto brightness is on") is in `Main.qml`.
+
+- **Sensor.** `SensorProxyLightBackend` (same files as the orientation backend, `shell/system/sensorproxybackend.*`)
+  reads `HasAmbientLight` and `LightLevel` (lux) from `net.hadess.SensorProxy` with `GetAll` and follows
+  `PropertiesChanged`. On the Mi A2 (kernel patch 0003) the sensor is the IIO device `qcom-smgr-light`
+  (buffered `intensity_both`); measured 2026-11-30: `HasAmbientLight` true, 40.5 lux indoors.
+- **Claiming.** The sensor only measures while somebody holds a claim: `ClaimLight` when `AmbientLight.active`
+  becomes true, `ReleaseLight` when it becomes false, and the claim is repeated when the proxy restarts. While
+  released `lux` is -1. A claim needs an active local session (or root); the shell runs in the seat's session.
+  A missing proxy, no D-Bus or a proxy that goes away give `available` false / -1, like the orientation backend.
+- **Profile.** `"ambientLight": {"backend": "iio-sensor-proxy"}`; an unknown id warns and falls back.
+- **Mapping.** `brightnessForLux(lux)` in `shell/src/autobrightness.*` is pure and unit-tested
+  (`tst_autobrightness`): linear in log10(lux) between 0 lux = 5 %, 10 lux = 20 %, 100 lux = 45 %,
+  1000 lux = 80 % and 10000 lux and more = 100 %, monotonic, clamped to 1..100 (below 10 lux it uses
+  log10(1 + lux); negative or NaN counts as 0 lux). `shouldChangeBrightness(current, target)` is true only
+  when the two differ by more than `kAutoBrightnessThreshold` (5) points. QML reaches both through
+  `AmbientLight.brightnessForLux(lux)` and `AmbientLight.shouldChangeBrightness(current, target)`.
+- **Policy.** `Main.qml` claims the sensor (`AmbientLight.active`) only while auto brightness is on and
+  `Display.screenOn`; with auto off or the screen off the sensor is released and the brightness stays where
+  it is. Every 700 ms it compares the target for the current lux with `Display.percent`; the screen only
+  moves when the target is more than 5 points away on two ticks in a row (a hand or shadow passing over the
+  sensor changes nothing), and then glides there in 1 s with a `NumberAnimation` calling `Display.setPercent`
+  (`Display.commit()` at the end). A real change shows within about two seconds.
+- **Setting.** `AmbientLight.autoBrightness` is writable and kept in `QSettings` (`revive/shell`,
+  `autoBrightness`). Until the user chooses it follows `AmbientLight.available` (on with a light sensor,
+  off without); `Main.qml` also requires `available`, so a device without a sensor never changes. Moving the
+  quick settings brightness slider by hand sets it to false (like Android); the "auto" chip next to the
+  slider's sun glyph toggles it and is hidden while `AmbientLight.available` is false.
 
 `HardwareKeys` only reports the hardware keys; it never grabs the devices, so the compositor keeps seeing them.
 What a key means is policy and stays in the shell. `Main.qml` wires it:
@@ -249,7 +291,7 @@ without a display. The QML module itself (`revive_system`) is only built with th
 
 | capability | today |
 | --- | --- |
-| other sensors (light, proximity, compass) | not implemented yet; the accelerometer is `Orientation` |
+| other sensors (proximity, compass) | not implemented yet; the accelerometer is `Orientation`, the light sensor is `AmbientLight` |
 | notifications | not implemented yet |
 | Bluetooth | not implemented yet |
 | GPS | not implemented yet |

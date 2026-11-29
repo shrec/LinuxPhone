@@ -222,6 +222,68 @@ QtObject {
         interval: 500
         onTriggered: if (root.wantedRotation >= 0 && root.wantedRotation !== Display.rotation) Display.setRotation(root.wantedRotation)
     }
+
+    // Policy: automatic brightness. AmbientLight only reports the light; Display sets the backlight. The
+    // user's choice (AmbientLight.autoBrightness, kept in QSettings) only counts on a device that has a
+    // light sensor. While it is on and the screen is lit, the sensor is claimed (only then: it sleeps
+    // otherwise) and the brightness follows brightnessForLux(lux). Off, or screen off: the sensor is released
+    // and the brightness stays where it is. Moving the brightness slider by hand turns auto off
+    // (QuickSettings.qml), like Android.
+    // Smoothing: every 700 ms the target is compared with the current percent; the screen only moves when
+    // it is more than 5 points away on two ticks in a row (so a hand or a shadow passing over the sensor
+    // does nothing), and then glides there in one second. A real change shows within about two seconds.
+    readonly property bool autoBrightnessOn: AmbientLight.available && AmbientLight.autoBrightness
+    readonly property bool autoBrightnessActive: autoBrightnessOn && Display.screenOn
+    property Binding lightClaim: Binding {
+        target: AmbientLight
+        property: "active"
+        value: root.autoBrightnessActive
+    }
+    onAutoBrightnessActiveChanged: {
+        if (brightnessGlide.running) {
+            brightnessGlide.stop()  // stop() does not emit finished: keep the level it reached
+            Display.commit()
+        }
+        pendingAutoTarget = -1
+    }
+    property int pendingAutoTarget: -1  // a target seen on the previous tick, waiting for confirmation
+    property real glidePercent: 0       // animated; Display follows it while the glide runs
+    onGlidePercentChanged: {
+        if (!brightnessGlide.running)
+            return
+        const percent = Math.round(glidePercent)
+        if (percent !== Display.percent)
+            Display.setPercent(percent)
+    }
+    property Animation brightnessGlide: NumberAnimation {
+        target: root
+        property: "glidePercent"
+        duration: 1000
+        easing.type: Easing.InOutQuad
+        onFinished: Display.commit()
+    }
+    property Timer brightnessTick: Timer {
+        interval: 700
+        repeat: true
+        running: root.autoBrightnessActive
+        onTriggered: {
+            if (brightnessGlide.running || AmbientLight.lux < 0) {
+                root.pendingAutoTarget = -1
+                return
+            }
+            const target = AmbientLight.brightnessForLux(AmbientLight.lux)
+            if (!AmbientLight.shouldChangeBrightness(Display.percent, target)) {
+                root.pendingAutoTarget = -1
+            } else if (root.pendingAutoTarget >= 0 && !AmbientLight.shouldChangeBrightness(root.pendingAutoTarget, target)) {
+                root.pendingAutoTarget = -1
+                brightnessGlide.from = Display.percent
+                brightnessGlide.to = target
+                brightnessGlide.restart()
+            } else {
+                root.pendingAutoTarget = target
+            }
+        }
+    }
     // Start-up: the screen goes back to portrait, also when the compositor kept a transform from before
     // the shell restarted (Display.rotation starts at 0 and cannot know it). Unlocked, the first orientation
     // reading then turns it again if the phone is held sideways.

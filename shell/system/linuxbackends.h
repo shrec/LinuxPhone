@@ -102,3 +102,5 @@ std::unique_ptr<WifiBackend> createWifiBackend(const DeviceProfile &profile);
 std::unique_ptr<ModemBackend> createModemBackend(const DeviceProfile &profile);
 // profile.orientationBackend: "" or "iio-sensor-proxy" (net.hadess.SensorProxy over the system bus; sensorproxybackend.cpp).
 std::unique_ptr<OrientationBackend> createOrientationBackend(const DeviceProfile &profile);
+// profile.ambientLightBackend: "" or "iio-sensor-proxy" (the light sensor of net.hadess.SensorProxy; sensorproxybackend.cpp).
+std::unique_ptr<AmbientLightBackend> createAmbientLightBackend(const DeviceProfile &profile);

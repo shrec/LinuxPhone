@@ -58,6 +58,8 @@ DeviceProfile parseDeviceProfile(const QByteArray &json, QString *error)
     p.orientationBackend = stringKey(orientation, "backend");
     const QJsonValue bottomUp = orientation.value(QLatin1String("bottom_up"));
     p.orientationBottomUp = bottomUp.isBool() && bottomUp.toBool();
+    const QJsonObject ambientLight = root.value(QLatin1String("ambientLight")).toObject();
+    p.ambientLightBackend = stringKey(ambientLight, "backend");
     // "keys" is a list of device names; entries that are not non-empty strings are skipped.
     const QJsonArray keys = root.value(QLatin1String("keys")).toArray();
     for (const QJsonValue &v : keys) {

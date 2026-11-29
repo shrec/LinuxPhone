@@ -227,9 +227,30 @@ Item {
                 font { family: Theme.mono; pixelSize: 24; bold: true }
             }
 
+            // Automatic brightness: tap toggles. On, the screen follows the light sensor; moving the slider
+            // by hand turns it off. Hidden on a device without a light sensor.
+            Rectangle {
+                id: autoChip
+                visible: AmbientLight.available
+                anchors { left: sun.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                width: autoLabel.implicitWidth + 20; height: 28
+                color: AmbientLight.autoBrightness ? Theme.accent : "transparent"
+                border { width: 1; color: AmbientLight.autoBrightness ? Theme.accent : Theme.dim }
+                Text {
+                    id: autoLabel
+                    anchors.centerIn: parent
+                    text: qsTr("auto")
+                    color: AmbientLight.autoBrightness ? Theme.background : Theme.text
+                    font { family: Theme.mono; pixelSize: 12 }
+                }
+                TapHandler {
+                    onTapped: AmbientLight.autoBrightness = !AmbientLight.autoBrightness
+                }
+            }
+
             Item {
                 id: slider
-                anchors { left: sun.right; leftMargin: 16; right: parent.right; rightMargin: 24; top: parent.top; bottom: parent.bottom }
+                anchors { left: autoChip.visible ? autoChip.right : sun.right; leftMargin: 16; right: parent.right; rightMargin: 24; top: parent.top; bottom: parent.bottom }
                 readonly property real fraction: Math.max(0, Math.min(100, Display.percent)) / 100
 
                 Rectangle {
@@ -259,6 +280,9 @@ Item {
                     preventStealing: true
                     function apply(mouseX) {
                         const x = mouseX - 12
+                        // A hand on the slider is the user's choice: automatic brightness steps aside.
+                        if (AmbientLight.autoBrightness)
+                            AmbientLight.autoBrightness = false
                         Display.setPercent(Math.round(Math.max(0, Math.min(1, x / track.width)) * 100))
                     }
                     onPressed: (mouse) => apply(mouse.x)

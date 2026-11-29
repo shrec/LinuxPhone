@@ -25,6 +25,6 @@ qt_add_qml_module(revive_system
             displayservice.h displayservice.cpp powerservice.h powerservice.cpp
             keysservice.h keysservice.cpp audioservice.h audioservice.cpp
             wifiservice.h wifiservice.cpp modemservice.h modemservice.cpp
-            orientationservice.h orientationservice.cpp)
+            orientationservice.h orientationservice.cpp ambientlightservice.h ambientlightservice.cpp)
 target_link_libraries(revive_system PUBLIC revive_system_core revive_system_linux Qt6::Qml)
 endif()
