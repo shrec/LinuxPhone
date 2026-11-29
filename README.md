@@ -155,6 +155,18 @@ devices/<codename>/      everything device-specific (see CONTRIBUTING.md)
 rootfs/                  files copied into every device's rootfs
 ```
 
+## Credits
+
+revive stands on the work of others. Thank you:
+
+- **[sdm660-mainline](https://github.com/sdm660-mainline)**: the mainline Linux kernel for SDM660/SDM636 phones that revive boots, including the Mi A2 device tree and the Qualcomm sensor manager (qcom_smgr) drivers.
+- **[Gianluca Boiano (@M0Rf30)](https://github.com/M0Rf30)**: the Mi A2 camera work (Sony IMX486 and IMX376 drivers, DW9763 actuator, SDM660 CAMSS fixes; [sdm660-mainline#267](https://github.com/sdm660-mainline/linux/pull/267), [#270](https://github.com/sdm660-mainline/linux/pull/270)).
+- **[@setotau](https://github.com/setotau)**: IPA v2.6L support that gives the modem its data path ([sdm660-mainline#250](https://github.com/sdm660-mainline/linux/pull/250)).
+- **[linux-msm](https://github.com/linux-msm)**: rmtfs, tqftpserv, qrtr and diag-router, which keep the Qualcomm modem alive.
+- **[Phosh](https://phosh.mobi)** project: phoc, the compositor revive-shell runs on, and the phosh-osk-stevia on-screen keyboard; **GNOME** and **Purism**: Calls and Chats.
+- **[postmarketOS](https://postmarketos.org)** and the mobile Linux community: years of groundwork on mainline phones.
+- **[Debian](https://www.debian.org)**: the userland and every package revive installs.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The Linux kernel and Debian packages keep their own licenses.
