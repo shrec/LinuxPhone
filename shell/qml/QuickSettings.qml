@@ -109,23 +109,41 @@ Item {
     Rectangle {
         id: panel
         anchors { left: parent.left; right: parent.right }
-        height: Math.min(shade.maxHeight, tilesBox.height + brightnessRow.height + chipRow.height + scanRow.height + info.height
-                         + Math.max(list.contentHeight, 48) + powerBox.height + closeRow.height)
+        height: Math.min(shade.maxHeight, content.height + closeRow.height)
         y: -height + shade.progress * height
         color: Theme.panel
 
-        // Drag the panel up to close; off while the list is long enough to scroll (the list flicks).
+        // Drag the panel up to close; off while the body is tall enough to scroll (the body flicks).
         DragHandler {
             target: null
             xAxis.enabled: false
             yAxis.enabled: true
-            enabled: list.contentHeight <= list.height
+            enabled: body.contentHeight <= body.height
             property real lastDy: 0
             property real lastVy: 0
             onActiveTranslationChanged: if (active) { lastDy = activeTranslation.y; shade.dragMoved(lastDy) }
             onCentroidChanged: if (active) lastVy = centroid.velocity.y
             onActiveChanged: if (active) { lastDy = 0; lastVy = 0; shade.dragStarted() } else shade.dragFinished(lastDy, lastVy)
         }
+
+        // Everything above the close row scrolls vertically: in landscape the shade is only ~300 px high.
+        // When it all fits (portrait) there is nothing to scroll. The rows below sit one level deeper
+        // than their indentation shows: Flickable > content > rows.
+        Flickable {
+            id: body
+            anchors { top: parent.top; left: parent.left; right: parent.right; bottom: closeRow.top }
+            clip: true
+            contentWidth: width
+            contentHeight: content.height
+            flickableDirection: Flickable.VerticalFlick  // horizontal drags stay with the brightness slider
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height  // fits (portrait): vertical drags go to the drag-to-close handler
+
+            Item {
+                id: content
+                width: body.width
+                height: tilesBox.height + brightnessRow.height + chipRow.height + scanRow.height + info.height
+                        + list.height + powerBox.height
 
         // Quick tiles. Only Wi-Fi for now; more tiles (brightness, Bluetooth, rotation) go next to it.
         // Under the tiles a read-only "mobile" line (Modem), shown while a modem exists.
@@ -390,8 +408,10 @@ Item {
 
         ListView {
             id: list
-            anchors { top: info.bottom; bottom: powerBox.top; left: parent.left; right: parent.right }
-            clip: true
+            // The whole body scrolls (see `body`), so the list is as tall as its rows and does not flick itself.
+            anchors { top: info.bottom; left: parent.left; right: parent.right }
+            height: Math.max(contentHeight, 48)
+            interactive: false
             model: Wifi
 
             delegate: Item {
@@ -560,7 +580,7 @@ Item {
         // the D-Bus error text under the buttons.
         Column {
             id: powerBox
-            anchors { bottom: closeRow.top; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 }
+            anchors { top: list.bottom; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 }
             topPadding: 6
             bottomPadding: 8
             spacing: 6
@@ -606,6 +626,8 @@ Item {
                 font { family: Theme.mono; pixelSize: 12 }
             }
         }
+        }  // end of content
+        }  // end of body (Flickable)
 
         // Close row at the bottom; always draggable, also when the list scrolls.
         Rectangle {

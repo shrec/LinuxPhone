@@ -11,6 +11,10 @@ QtObject {
     // and layer-shell-qt does not apply a layer change to a mapped surface, so the launcher lives
     // in the top layer and is mapped only while home.
     property bool home: true
+    // Going home: the app behind the launcher may keep keyboard focus (the home layer windows never
+    // take it), so its on-screen keyboard would stay up over the launcher. Hide it; it comes back on
+    // the next text-input focus.
+    onHomeChanged: if (home) Osk.hide()
     // Quick settings shade: progress 0 (hidden) .. 1 (open). It follows the finger while dragged and
     // settles with an animation on release.
     property real shade: 0

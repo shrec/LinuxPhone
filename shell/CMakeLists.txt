@@ -54,7 +54,7 @@ if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS WaylandClient DBus LinguistTools)
 qt_add_executable(revive-shell src/main.cpp src/appmodel.cpp src/appmodel.h src/iconprovider.h
     src/toplevelmodel.cpp src/toplevelmodel.h
-    src/thememodel.cpp src/thememodel.h src/languagemodel.cpp src/languagemodel.h)
+    src/thememodel.cpp src/thememodel.h src/languagemodel.cpp src/languagemodel.h src/osk.cpp src/osk.h)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(revive-shell
     URI Revive.Shell

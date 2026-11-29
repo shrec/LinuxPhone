@@ -13,6 +13,7 @@ Item {
 
     HomeClock {
         id: clock
+        compact: root.width > root.height  // landscape: one slim line, so the grid gets the height
         anchors { top: parent.top; left: parent.left; right: parent.right }
     }
 
@@ -31,10 +32,13 @@ Item {
         anchors { top: clock.bottom; bottom: dock.top; left: parent.left; right: parent.right
                   leftMargin: 12; rightMargin: 12; bottomMargin: 8 }
         clip: true
-        // Four columns in portrait, eight in landscape (the same tile size, twice the width).
-        readonly property int columns: root.width > root.height ? 8 : 4
+        // Four columns in portrait, eight in landscape (twice the width). The landscape tiles are capped
+        // so that two rows fit between the compact clock and the dock on a 360 px high screen.
+        readonly property bool landscape: root.width > root.height
+        readonly property int columns: landscape ? 8 : 4
+        readonly property real tileSize: landscape ? Math.min(cellWidth - 16, 52) : cellWidth - 16
         cellWidth: width / columns
-        cellHeight: cellWidth + 22
+        cellHeight: tileSize + 16 + 22
         model: AppModel
         delegate: Item {
             id: cell
@@ -45,7 +49,7 @@ Item {
 
             Rectangle {
                 id: tile
-                width: parent.width - 16; height: width
+                width: grid.tileSize; height: width
                 anchors.horizontalCenter: parent.horizontalCenter
                 radius: 14; color: Theme.panel
                 border { color: tap.pressed ? Theme.accent : Theme.dim; width: 1 }
