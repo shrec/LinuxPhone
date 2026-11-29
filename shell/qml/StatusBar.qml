@@ -36,14 +36,34 @@ Rectangle {
         font { family: Theme.mono; pixelSize: 13; bold: true }
     }
 
-    // Compact load figures: "cpu 12%  ram 41%". "--" until the first CPU interval has been measured.
-    Text {
+    // Compact load figures: [cpu icon] 12%  [ram icon] 41%. "--" until the first CPU interval has been measured.
+    Row {
         id: load
         anchors { left: brand.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
-        text: qsTr("cpu") + " " + (SystemStats.cpuPercent >= 0 ? SystemStats.cpuPercent + "%" : "--")
-              + "  " + qsTr("ram") + " " + (SystemStats.memUsedPercent >= 0 ? SystemStats.memUsedPercent + "%" : "--")
-        color: Theme.dim
-        font { family: Theme.mono; pixelSize: 11 }
+        spacing: 3
+        LineIcon {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 12; height: 12
+            name: "cpu"; color: Theme.dim
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: SystemStats.cpuPercent >= 0 ? SystemStats.cpuPercent + "%" : "--"
+            color: Theme.dim
+            font { family: Theme.mono; pixelSize: 11 }
+        }
+        Item { width: 5; height: 1 }
+        LineIcon {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 12; height: 12
+            name: "ram"; color: Theme.dim
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: SystemStats.memUsedPercent >= 0 ? SystemStats.memUsedPercent + "%" : "--"
+            color: Theme.dim
+            font { family: Theme.mono; pixelSize: 11 }
+        }
     }
 
     Row {

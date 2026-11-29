@@ -116,17 +116,6 @@
     </message>
 </context>
 <context>
-    <name>StatusBar</name>
-    <message>
-        <source>cpu</source>
-        <translation>პროც</translation>
-    </message>
-    <message>
-        <source>ram</source>
-        <translation>მეხს</translation>
-    </message>
-</context>
-<context>
     <name>VolumeOsd</name>
     <message>
         <source>vol</source>

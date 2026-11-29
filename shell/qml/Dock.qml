@@ -47,7 +47,7 @@ Rectangle {
                     width: 56; height: 56; radius: 16
                     color: "transparent"
                     border { color: tap.pressed ? Theme.accent : "transparent"; width: 1 }
-                    DockIcon {
+                    LineIcon {
                         anchors.centerIn: parent
                         width: 32; height: 32
                         name: slot.modelData.icon
