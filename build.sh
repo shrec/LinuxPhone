@@ -59,7 +59,7 @@ mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free
       rm -f /etc/ssh/ssh_host_*
       glib-compile-schemas /usr/share/glib-2.0/schemas
       /usr/local/sbin/revive-firefox-defaults
-      systemctl enable systemd-networkd systemd-resolved iwd usb-gadget revive-shell ssh ModemManager ${SERVICES:-}
+      systemctl enable systemd-networkd systemd-resolved iwd usb-gadget revive-shell ssh ModemManager modem-enable ${SERVICES:-}
       systemctl disable getty@tty1'" \
   forky "$R" http://deb.debian.org/debian
 "${KMAKE[@]}" modules_install INSTALL_MOD_PATH="$R/usr" INSTALL_MOD_STRIP=1

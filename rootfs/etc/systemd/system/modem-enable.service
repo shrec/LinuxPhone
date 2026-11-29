@@ -1,0 +1,13 @@
+[Unit]
+Description=Enable the modem (ModemManager leaves it disabled), so it registers on the network
+After=ModemManager.service
+Requires=ModemManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The modem shows up in ModemManager some seconds after it starts; with no SIM enabling fails, which is fine.
+ExecStart=/bin/sh -c 'for i in $(seq 60); do mmcli -m any -e 2>/dev/null && exit 0; sleep 2; done; echo "modem not enabled (no modem or no SIM)"'
+
+[Install]
+WantedBy=multi-user.target

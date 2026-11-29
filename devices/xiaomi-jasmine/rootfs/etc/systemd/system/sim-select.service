@@ -1,0 +1,12 @@
+[Unit]
+Description=Select the SIM card for the modem (dual-SIM: provision the first present card)
+After=qcom-firmware.service
+Before=ModemManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/sim-select
+
+[Install]
+WantedBy=ModemManager.service

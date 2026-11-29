@@ -1,0 +1,23 @@
+#!/bin/sh
+# The Mi A2 has two SIM slots and its modem does not pick a SIM by itself: with no provisioning session
+# ModemManager reports "sim-missing" even with a card inserted. Activate the primary GW provisioning
+# session on the first present card's USIM application (as postmarketOS's msm-modem-uim-selection does).
+# Runs before ModemManager; does nothing when a session already exists or no card is present.
+Q="qmicli --silent -p -d qrtr://0"
+
+# The modem answers UIM requests some seconds after it boots; wait for a card to show up (max 30 s).
+for i in $(seq 30); do
+  cards=$($Q --uim-get-card-status 2>/dev/null) && printf '%s' "$cards" | grep -q "Card state: 'present'" && break
+  sleep 1
+done
+printf '%s' "$cards" | grep -q "Card state: 'present'" || { echo "no SIM card present"; exit 0; }
+printf '%s' "$cards" | grep -q "Primary GW:   session doesn't exist" || { echo "SIM already provisioned"; exit 0; }
+
+# "Slot [N]:" line right before the first present card, and that card's first USIM application ID.
+slot=$(printf '%s' "$cards" | grep -B1 -m1 "Card state: 'present'" | sed -n "s/^Slot \[\([0-9]\)\]:.*/\1/p")
+aid=$(printf '%s' "$cards" | sed -n "/^Slot \[$slot\]:/,/^Slot /p" | grep -A3 -m1 "usim (2)" | tail -1 | tr -d '[:space:]')
+[ -n "$slot" ] && [ -n "$aid" ] || { echo "no USIM application found"; exit 1; }
+
+$Q --uim-change-provisioning-session="activate=no,session-type=primary-gw-provisioning" 2>/dev/null
+$Q --uim-change-provisioning-session="slot=$slot,activate=yes,session-type=primary-gw-provisioning,aid=$aid" &&
+  echo "SIM in slot $slot provisioned"
