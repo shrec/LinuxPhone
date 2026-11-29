@@ -1,27 +1,57 @@
 <p align="center"><img src="assets/logo.svg" width="320" alt="revive"></p>
 
-# revive
+# revive: Linux for old Android phones
 
-*Your phone's second life.* An open-source Linux OS for old Android phones. Android is removed completely: the phone boots a
-mainline Linux kernel and a Debian userland, with no Google services, no Halium and no Android
-userspace underneath.
+*Your phone's second life.* **revive** is an open-source mobile Linux distribution that replaces
+Android on old smartphones. The phone boots a mainline Linux kernel and a plain Debian userland:
+no Android, no Google services, no Halium or libhybris, no accounts, no telemetry. Every Debian
+package runs on it, and revive adds its own touch shell on top.
 
-**Status: the revive shell runs on the phone.** phoc (wlroots) with revive's own status bar,
-launcher and home gesture; Debian apps run on it (terminal, Calls, Chats, Contacts). Calls and SMS
-wait on the modem, which still crashes on this phone.
+Goal: keep working phones out of the landfill and turn them into private, hackable pocket
+computers, small servers or embedded devices. The design is a light, universal ARM platform:
+phones first, then tablets, single-board computers and industrial devices
+([docs/VISION.md](docs/VISION.md)).
 
 <p align="center">
-  <img src="docs/screenshots/2026-11-28-home-statusbar.png" width="180" alt="home screen">
-  <img src="docs/screenshots/2026-11-28-terminal.png" width="180" alt="terminal">
-  <img src="docs/screenshots/2026-11-28-calls-dark.png" width="180" alt="Calls">
-  <img src="docs/screenshots/2026-11-28-chats.png" width="180" alt="Chats">
+  <img src="docs/screenshots/2026-11-29-statusbar-cpu-ram-battery.png" width="180" alt="revive home screen with CPU, RAM and battery in the status bar">
+  <img src="docs/screenshots/2026-11-28-quick-settings-wifi.png" width="180" alt="revive quick settings: Wi-Fi, brightness, restart and power off">
+  <img src="docs/screenshots/2026-11-29-quick-settings-light-ka.png" width="180" alt="revive light theme in Georgian">
+  <img src="docs/screenshots/2026-11-28-terminal-stevia.png" width="180" alt="foot terminal with the on-screen keyboard">
 </p>
 
-Screenshots from the Mi A2, in date order, are in [docs/screenshots/](docs/screenshots/). Where revive is going: [docs/VISION.md](docs/VISION.md).
+More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
+
+## What works
+
+| Area | State on the Xiaomi Mi A2 |
+|---|---|
+| Boot | mainline Linux 7.2 ([sdm660-mainline](https://github.com/sdm660-mainline/linux)), Debian forky arm64, systemd |
+| Display and touch | panel, touchscreen, GPU (Adreno 512, Mesa freedreno), brightness |
+| Shell | phoc (wlroots) + revive-shell (Qt 6 / QML): home screen, launcher, dock, status bar with CPU/RAM/battery, pull-down quick settings, swipe-up home gesture |
+| Input | on-screen keyboard (phosh-osk-stevia), power key screen on/off, volume keys |
+| Network | Wi-Fi (iwd) with scan and connect in the shade, USB network + SSH to a PC |
+| Audio | speaker (TAS2557), earpiece/headphone paths, microphones, PipeWire |
+| Apps | any Debian app; GNOME Calls, Chats, Contacts, foot preinstalled |
+| Themes and languages | JSON theme files (dark, light) and Qt translations (English, Georgian), switched live |
+| Modem | boots and stays up (diag-router + IPA v2.6L), ModemManager sees it; SIM not detected yet |
+| Updates | `./flash.sh` reboots the phone to fastboot over SSH and reflashes it, no button presses |
 
 | Device | Codename | Kernel | Status |
 |---|---|---|---|
-| Xiaomi Mi A2 | `xiaomi-jasmine` | [sdm660-mainline](https://github.com/sdm660-mainline/linux) 7.2 | stage 1 done: display, touch, on-screen keyboard, USB network + SSH (tested on Windows 11), ~240 MB RAM idle · Wi-Fi (iwd) · modem stable (diag-router); calls/SMS need the IPA data path · shell 3a: launcher + apps |
+| Xiaomi Mi A2 | `xiaomi-jasmine` | sdm660-mainline 7.2 | daily-driver work in progress; see the table above |
+
+New phones are added as a `devices/<codename>/` folder ([CONTRIBUTING.md](CONTRIBUTING.md)). The shell
+talks to hardware only through one device API, [Revive.System](docs/SYSTEM-API.md), so a port mostly
+means a device profile, not shell code. Themes and translations: [docs/CONTRIBUTING-THEMES-AND-LANGUAGES.md](docs/CONTRIBUTING-THEMES-AND-LANGUAGES.md).
+
+## Built with AIWorkHub
+
+revive is developed with [AIWorkHub](https://github.com/shrec/AIWorkHub), an open-source, local-first
+control plane for multi-model AI coding agents in VS Code and MCP. A manager agent plans the work as
+task cards with exact write scopes, worker agents implement them in isolated worktrees, reviewer
+agents check them, and every change is built and measured on the real phone before it lands on
+`main`. The kernel debugging, device bring-up and on-phone testing in this repository were done this
+way, with a human owner setting direction.
 
 ## Build
 
@@ -98,7 +128,9 @@ keys on first boot.
 ```
 build.sh                 builds kernel, rootfs, initramfs and images for one device
 Dockerfile               the build environment
-shell/                   revive-shell (Qt Wayland compositor + QML UI); ./shell/dev-deploy.sh builds it on a phone
+flash.sh                 updates a running phone over USB (reboot to fastboot, flash, boot)
+shell/                   revive-shell (Qt 6 / QML layer-shell client on phoc); ./shell/dev-deploy.sh builds it on a phone
+shell/system/            Revive.System, the device API (battery, display, power, keys, audio, ...)
 devices/<codename>/      everything device-specific (see CONTRIBUTING.md)
 rootfs/                  files copied into every device's rootfs
 ```
