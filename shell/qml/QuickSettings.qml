@@ -32,6 +32,7 @@ Item {
     onOpenChanged: {
         if (open) {
             BacklightModel.refresh()
+            ThemeModel.reload()  // picks up theme files dropped in since the last time
         } else {
             askPath = ""
             passText = ""
@@ -89,7 +90,7 @@ Item {
     Rectangle {
         id: panel
         anchors { left: parent.left; right: parent.right }
-        height: Math.min(shade.maxHeight, tilesBox.height + brightnessRow.height + scanRow.height + info.height
+        height: Math.min(shade.maxHeight, tilesBox.height + brightnessRow.height + chipRow.height + scanRow.height + info.height
                          + Math.max(list.contentHeight, 48) + powerBox.height + closeRow.height)
         y: -height + shade.progress * height
         color: Theme.panel
@@ -132,17 +133,17 @@ Item {
                         Text {
                             width: parent.width
                             elide: Text.ElideRight
-                            text: "wifi"
+                            text: qsTr("wifi")
                             color: WifiModel.powered ? Theme.background : Theme.text
                             font { family: Theme.mono; pixelSize: 14; bold: true }
                         }
                         Text {
                             width: parent.width
                             elide: Text.ElideRight
-                            text: !WifiModel.available ? "unavailable"
-                                : !WifiModel.powered ? "off"
+                            text: !WifiModel.available ? qsTr("unavailable")
+                                : !WifiModel.powered ? qsTr("off")
                                 : WifiModel.connectedName !== "" ? WifiModel.connectedName
-                                : "not connected"
+                                : qsTr("not connected")
                             color: WifiModel.powered ? Theme.background : Theme.dim
                             font { family: Theme.mono; pixelSize: 11 }
                         }
@@ -212,15 +213,70 @@ Item {
             }
         }
 
+        // Theme and language chips: each cycles to the next entry on tap.
+        Item {
+            id: chipRow
+            anchors { top: brightnessRow.bottom; left: parent.left; right: parent.right }
+            height: 44
+
+            Row {
+                id: chips
+                anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+                spacing: 8
+                readonly property real chipWidth: (shade.width - 24 - spacing) / 2
+
+                Rectangle {
+                    width: chips.chipWidth; height: 32
+                    color: "transparent"
+                    border { width: 1; color: Theme.dim }
+                    Text {
+                        anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: qsTr("theme %1").arg(ThemeModel.currentName)
+                        color: Theme.text
+                        font { family: Theme.mono; pixelSize: 12 }
+                    }
+                    TapHandler {
+                        onTapped: {
+                            ThemeModel.reload()
+                            const ids = ThemeModel.themes
+                            ThemeModel.setTheme(ids[(ids.indexOf(ThemeModel.current) + 1) % ids.length])
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: chips.chipWidth; height: 32
+                    color: "transparent"
+                    border { width: 1; color: Theme.dim }
+                    Text {
+                        anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: qsTr("language %1").arg(LanguageModel.current)
+                        color: Theme.text
+                        font { family: Theme.mono; pixelSize: 12 }
+                    }
+                    TapHandler {
+                        onTapped: {
+                            const codes = LanguageModel.languages
+                            LanguageModel.setLanguage(codes[(codes.indexOf(LanguageModel.current) + 1) % codes.length])
+                        }
+                    }
+                }
+            }
+        }
+
         // Scan row.
         Item {
             id: scanRow
-            anchors { top: brightnessRow.bottom; left: parent.left; right: parent.right }
+            anchors { top: chipRow.bottom; left: parent.left; right: parent.right }
             height: 44
 
             Text {
                 anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-                text: "networks"; color: Theme.accent
+                text: qsTr("networks"); color: Theme.accent
                 font { family: Theme.mono; pixelSize: 14; bold: true }
             }
 
@@ -232,7 +288,7 @@ Item {
                 Text {
                     id: scanLabel
                     anchors.centerIn: parent
-                    text: WifiModel.scanning ? "scanning..." : "scan"
+                    text: WifiModel.scanning ? qsTr("scanning...") : qsTr("scan")
                     color: scanArea.enabled ? Theme.accent : Theme.dim
                     font { family: Theme.mono; pixelSize: 13 }
                 }
@@ -255,10 +311,10 @@ Item {
                 elide: Text.ElideRight
                 color: Theme.text
                 font { family: Theme.mono; pixelSize: 12 }
-                text: !WifiModel.available ? "wifi unavailable"
-                    : !WifiModel.powered ? "wifi off"
-                    : WifiModel.connectingName !== "" ? "connecting to " + WifiModel.connectingName + "..."
-                    : WifiModel.connectedName !== "" ? "connected: " + WifiModel.connectedName
+                text: !WifiModel.available ? qsTr("wifi unavailable")
+                    : !WifiModel.powered ? qsTr("wifi off")
+                    : WifiModel.connectingName !== "" ? qsTr("connecting to %1...").arg(WifiModel.connectingName)
+                    : WifiModel.connectedName !== "" ? qsTr("connected: %1").arg(WifiModel.connectedName)
                     : WifiModel.state
             }
             Text {
@@ -295,7 +351,7 @@ Item {
                 Rectangle {
                     anchors { left: parent.left; right: parent.right; top: parent.top }
                     height: 44
-                    color: row.connected ? Qt.rgba(0.22, 1.0, 0.53, 0.08) : "transparent"
+                    color: row.connected ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.08) : "transparent"
 
                     // Signal strength, as in the status bar.
                     WifiIcon {
@@ -318,7 +374,7 @@ Item {
                         spacing: 8
                         Text {
                             visible: row.connected
-                            text: "connected"; color: Theme.accent
+                            text: qsTr("connected"); color: Theme.accent
                             font { family: Theme.mono; pixelSize: 11 }
                         }
                         Text {
@@ -380,7 +436,7 @@ Item {
                             Text {
                                 visible: input.text.length === 0
                                 anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
-                                text: "passphrase"; color: Theme.dim
+                                text: qsTr("passphrase"); color: Theme.dim
                                 font { family: Theme.mono; pixelSize: 14 }
                             }
                         }
@@ -393,7 +449,7 @@ Item {
                                 border { width: 1; color: input.text.length > 0 ? Theme.accent : Theme.dim }
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "Connect"
+                                    text: qsTr("Connect")
                                     color: input.text.length > 0 ? Theme.accent : Theme.dim
                                     font { family: Theme.mono; pixelSize: 13 }
                                 }
@@ -417,7 +473,7 @@ Item {
                                 border { width: 1; color: Theme.dim }
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "Cancel"; color: Theme.text
+                                    text: qsTr("Cancel"); color: Theme.text
                                     font { family: Theme.mono; pixelSize: 13 }
                                 }
                                 MouseArea {
@@ -435,7 +491,7 @@ Item {
         Text {
             visible: list.count === 0 && text !== ""
             anchors { top: list.top; left: parent.left; leftMargin: 12; topMargin: 8 }
-            text: WifiModel.available && WifiModel.powered ? "no networks, try scan" : ""
+            text: WifiModel.available && WifiModel.powered ? qsTr("no networks, try scan") : ""
             color: Theme.dim
             font { family: Theme.mono; pixelSize: 12 }
         }
@@ -460,7 +516,7 @@ Item {
                     border { width: 1; color: shade.armed === "reboot" ? Theme.accent : Theme.dim }
                     Text {
                         anchors.centerIn: parent
-                        text: shade.armed === "reboot" ? "tap again" : "restart"
+                        text: shade.armed === "reboot" ? qsTr("tap again") : qsTr("restart")
                         color: shade.armed === "reboot" ? Theme.background : Theme.text
                         font { family: Theme.mono; pixelSize: 13; bold: shade.armed === "reboot" }
                     }
@@ -473,7 +529,7 @@ Item {
                     border { width: 1; color: shade.armed === "poweroff" ? Theme.accent : Theme.dim }
                     Text {
                         anchors.centerIn: parent
-                        text: shade.armed === "poweroff" ? "tap again" : "power off"
+                        text: shade.armed === "poweroff" ? qsTr("tap again") : qsTr("power off")
                         color: shade.armed === "poweroff" ? Theme.background : Theme.text
                         font { family: Theme.mono; pixelSize: 13; bold: shade.armed === "poweroff" }
                     }
@@ -503,7 +559,7 @@ Item {
             }
             Text {
                 anchors.centerIn: parent
-                text: "^ close"; color: Theme.dim
+                text: "^ " + qsTr("close"); color: Theme.dim
                 font { family: Theme.mono; pixelSize: 12 }
             }
             TapHandler { onTapped: shade.closeRequested() }

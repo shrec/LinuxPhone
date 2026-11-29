@@ -44,6 +44,37 @@ private slots:
         QCOMPARE(DesktopEntry::parse(t, "c", "ka_GE.UTF-8")->name, QString("კალკულატორი"));
         QCOMPARE(DesktopEntry::parse(t, "c", "en_US")->name, QString("Calculator"));
     }
+    void nameFollowsTheLanguage_data() {
+        QTest::addColumn<QString>("locale");
+        QTest::addColumn<QString>("name");
+        QTest::newRow("language only") << "ka" << "კალკულატორი";
+        QTest::newRow("language_COUNTRY beats language") << "ka_GE" << "კალკულატორი GE";
+        QTest::newRow("encoding and modifier are ignored") << "ka_GE.UTF-8@latin" << "კალკულატორი GE";
+        QTest::newRow("unknown country falls back to language") << "ka_XX" << "კალკულატორი";
+        QTest::newRow("other language gets Name") << "en" << "Calculator";
+        QTest::newRow("en_US gets Name") << "en_US.UTF-8" << "Calculator";
+        QTest::newRow("C gets Name") << "C" << "Calculator";
+        QTest::newRow("empty gets Name") << "" << "Calculator";
+    }
+    void nameFollowsTheLanguage() {
+        QFETCH(QString, locale);
+        QFETCH(QString, name);
+        const QString t = "[Desktop Entry]\nType=Application\nName=Calculator\nName[ka]=კალკულატორი\n"
+                          "Name[ka_GE]=კალკულატორი GE\nExec=c\n";
+        QCOMPARE(DesktopEntry::parse(t, "c", locale)->name, name);
+    }
+    void localizedNameFromAnotherGroupIsIgnored() {
+        const QString t = "[Desktop Entry]\nType=Application\nName=Calculator\nExec=c\n"
+                          "[Desktop Action x]\nName[ka]=სხვა\n";
+        QCOMPARE(DesktopEntry::parse(t, "c", "ka")->name, QString("Calculator"));
+    }
+    void scanUsesTheLanguageForNames() {
+        QTemporaryDir dir;
+        write(dir.filePath("c.desktop"), "[Desktop Entry]\nType=Application\nName=Calculator\n"
+                                         "Name[ka]=კალკულატორი\nExec=c\n");
+        QCOMPARE(DesktopEntry::scan({dir.path()}, "ka").at(0).name, QString("კალკულატორი"));
+        QCOMPARE(DesktopEntry::scan({dir.path()}, "en").at(0).name, QString("Calculator"));
+    }
     void readsTerminalFlag() {
         QVERIFY(DesktopEntry::parse("[Desktop Entry]\nType=Application\nName=b\nExec=btop\nTerminal=true\n",
                                     "btop", "C")->terminal);

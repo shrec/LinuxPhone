@@ -26,7 +26,7 @@ Rectangle {
     Text {
         id: label
         anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-        text: "vol"
+        text: qsTr("vol")
         color: Theme.accent
         font { family: Theme.mono; pixelSize: 13; bold: true }
     }

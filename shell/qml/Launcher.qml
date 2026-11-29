@@ -5,6 +5,12 @@ Item {
     id: root
     signal launch(string appId)
 
+    // App names come from the .desktop files in the UI language: rescan when it changes.
+    Connections {
+        target: LanguageModel
+        function onCurrentChanged() { AppModel.reload() }
+    }
+
     HomeClock {
         id: clock
         anchors { top: parent.top; left: parent.left; right: parent.right }

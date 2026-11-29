@@ -84,13 +84,13 @@ B=/work/sdk-forky
 if [ ! -d "$B" ]; then
   rm -rf "$B.tmp"
   mmdebstrap --mode=root --arch=arm64 --variant=apt \
-    --include=build-essential,cmake,qt6-base-dev,qt6-declarative-dev,qt6-wayland-dev,qt6-wayland-private-dev,libwayland-dev,libudev-dev,libqrtr-dev forky "$B.tmp" http://deb.debian.org/debian
+    --include=build-essential,cmake,qt6-base-dev,qt6-l10n-tools,qt6-tools-dev,qt6-declarative-dev,qt6-wayland-dev,qt6-wayland-private-dev,libwayland-dev,libudev-dev,libqrtr-dev forky "$B.tmp" http://deb.debian.org/debian
   mv "$B.tmp" "$B"
 fi
 cp /etc/resolv.conf "$B/etc/resolv.conf"
 mount -t proc proc "$B/proc"; trap 'umount "$B/proc" 2>/dev/null || true' EXIT
 chroot "$B" sh -ec 'apt-get -q update && apt-get -qy dist-upgrade >/dev/null
-  apt-get -qy install libudev-dev libqrtr-dev >/dev/null'  # same Qt as the rootfs; the install also covers cached chroots
+  apt-get -qy install libudev-dev libqrtr-dev qt6-l10n-tools qt6-tools-dev >/dev/null'  # same Qt as the rootfs; the install also covers cached chroots
 rm -rf "$B/src" "$B/out"; cp -r "$SRC/shell" "$B/src"
 chroot "$B" sh -ec 'cmake -S /src -B /src/build -DCMAKE_BUILD_TYPE=Release >/dev/null
   cmake --build /src/build -j"$(nproc)"

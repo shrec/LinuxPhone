@@ -14,10 +14,10 @@ Rectangle {
     property int revision: 0
     property string toastText: ""
     readonly property var slots: [
-        { label: "Phone", icon: "phone", ids: ["org.gnome.Calls"] },
-        { label: "Messages", icon: "messages", ids: ["sm.puri.Chatty", "org.gnome.Chatty"] },
-        { label: "Contacts", icon: "contacts", ids: ["org.gnome.Contacts"] },
-        { label: "Camera", icon: "camera", ids: ["org.gnome.Snapshot", "org.postmarketos.Megapixels", "megapixels"] }
+        { label: qsTr("Phone"), icon: "phone", ids: ["org.gnome.Calls"] },
+        { label: qsTr("Messages"), icon: "messages", ids: ["sm.puri.Chatty", "org.gnome.Chatty"] },
+        { label: qsTr("Contacts"), icon: "contacts", ids: ["org.gnome.Contacts"] },
+        { label: qsTr("Camera"), icon: "camera", ids: ["org.gnome.Snapshot", "org.postmarketos.Megapixels", "megapixels"] }
     ]
 
     Component.onCompleted: revision++
@@ -61,7 +61,7 @@ Rectangle {
                         if (slot.appId !== "") {
                             dock.launch(slot.appId)
                         } else {
-                            dock.toastText = slot.modelData.label + ": not installed"
+                            dock.toastText = qsTr("%1: not installed").arg(slot.modelData.label)
                             toastTimer.restart()
                         }
                     }

@@ -6,6 +6,7 @@
 #include <QProcessEnvironment>
 #include <QStandardPaths>
 #include "iconprovider.h"
+#include "languagemodel.h"
 
 int main(int argc, char *argv[])
 {
@@ -34,6 +35,8 @@ int main(int argc, char *argv[])
         p.startDetached();
     }
     QIcon::setThemeName("hicolor");
+    // The UI language must be in place before the QML loads, so the first frame is already translated.
+    LanguageModel::apply(LanguageModel::initialLanguage());
     QQmlApplicationEngine engine;
     engine.addImageProvider("icon", new IconProvider);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,

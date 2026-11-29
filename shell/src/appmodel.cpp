@@ -1,5 +1,5 @@
 #include "appmodel.h"
-#include <QLocale>
+#include "languagemodel.h"
 #include <QProcess>
 #include <QRandomGenerator>
 #include <QStandardPaths>
@@ -33,7 +33,7 @@ void AppModel::reload()
         ? QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)
         : env.split(QLatin1Char(':'), Qt::SkipEmptyParts);
     beginResetModel();
-    m_apps = DesktopEntry::scan(dirs, QLocale::system().name());
+    m_apps = DesktopEntry::scan(dirs, LanguageModel::activeLanguage());  // Name[xx] follows the UI language
     endResetModel();
 }
 

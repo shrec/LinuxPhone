@@ -1,0 +1,13 @@
+{
+    "name": "revive light",
+    "colors": {
+        "background": "#f4f7f4",
+        "panel": "#e3ebe5",
+        "accent": "#0a7a3c",
+        "text": "#14231a",
+        "dim": "#566b5d"
+    },
+    "font": {
+        "mono": "JetBrains Mono"
+    }
+}

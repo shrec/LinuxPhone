@@ -22,7 +22,7 @@ Item {
     }
     Text {
         anchors { horizontalCenter: parent.horizontalCenter; top: timeRow.bottom; topMargin: 2 }
-        text: Qt.formatDate(clock.now, "dddd, d MMMM"); color: Theme.dim
+        text: Qt.locale(LanguageModel.current).toString(clock.now, "dddd, d MMMM"); color: Theme.dim
         font { family: Theme.mono; pixelSize: 14 }
     }
 }
