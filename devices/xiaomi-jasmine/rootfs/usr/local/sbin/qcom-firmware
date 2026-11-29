@@ -6,7 +6,7 @@ slot=$(sed -n 's/.*androidboot.slot_suffix=\([a-z_]*\).*/\1/p' /proc/cmdline)
 P=/run/firmware-parts F=/run/firmware
 part() { [ -e "/dev/disk/by-partlabel/$1$slot" ] && echo "/dev/disk/by-partlabel/$1$slot" || echo "/dev/disk/by-partlabel/$1"; }
 
-for p in modem bluetooth vendor; do
+for p in modem bluetooth vendor persist; do
   mkdir -p "$P/$p"
   mountpoint -q "$P/$p" || mount -o ro "$(part $p)" "$P/$p"
 done
@@ -14,6 +14,8 @@ mkdir -p "$F/qca"
 ln -sf "$P"/modem/image/* "$F/"
 ln -sf "$P"/bluetooth/image/* "$F/qca/"
 ln -sf "$P"/vendor/firmware/tas2557_uCDSP.bin "$F/"   # speaker amplifier
+mkdir -p "$F/qcom/sensors"
+ln -sf "$P"/persist/sensors/sns.reg "$F/qcom/sensors/"   # sensor registry (accel, gyro, ...) for the ADSP
 printf %s "$F" > /sys/module/firmware_class/parameters/path
 
 # The modem (MSS) and audio DSP failed at boot for lack of firmware; start them now.
