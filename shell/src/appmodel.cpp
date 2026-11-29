@@ -64,9 +64,15 @@ bool AppModel::launch(const QString &appId)
     env.insert("XDG_SESSION_TYPE", "wayland");
     env.remove("QT_SCALE_FACTOR");  // apps get their scale from wl_output, not from the shell's setting
     env.remove("QT_WAYLAND_SHELL_INTEGRATION");  // main.cpp sets layer-shell for the shell itself; apps must not become layer surfaces
+    // The shell runs in a PAM session that systemd gives CAP_WAKE_ALARM as an ambient capability, and
+    // a scope runs the app as our child, so apps would inherit it. bubblewrap then refuses to start
+    // ("unexpected capabilities"), which kills every glycin image loader: Firefox and GTK apps abort
+    // on their first SVG icon. setpriv drops the ambient/inheritable set before systemd-run.
+    QStringList args{"--inh-caps=-all", "--ambient-caps=-all", "systemd-run"};
+    args += DesktopEntry::systemdRunArgs(*e, QString::number(QRandomGenerator::global()->generate(), 16));
     QProcess p;
-    p.setProgram("systemd-run");
-    p.setArguments(DesktopEntry::systemdRunArgs(*e, QString::number(QRandomGenerator::global()->generate(), 16)));
+    p.setProgram("setpriv");
+    p.setArguments(args);
     p.setProcessEnvironment(env);
     return p.startDetached();
 }
