@@ -8,7 +8,8 @@
 //
 //   {"battery": {"backend": "power_supply", "name": "qcom-battery"}, "stats": {"backend": "proc"},
 //    "display": {"backend": "logind", "backlight": "ae94000.dsi.0"}, "power": {"backend": "logind"},
-//    "keys": ["gpio-keys", "pm8941_pwrkey"], "audio": {"backend": "wpctl"}}
+//    "keys": ["gpio-keys", "pm8941_pwrkey"], "audio": {"backend": "wpctl"},
+//    "wifi": {"backend": "iwd"}, "modem": {"backend": "modemmanager"}}
 struct DeviceProfile {
     QString batteryBackend;  // "" = auto ("power_supply")
     QString batteryName;     // power_supply directory name; "" = the first supply of type Battery
@@ -18,13 +19,16 @@ struct DeviceProfile {
     QString powerBackend;    // "" = auto ("logind")
     QStringList keysDevices; // evdev device names to watch; empty = auto-detect by key bits
     QString audioBackend;    // "" = auto ("wpctl")
+    QString wifiBackend;     // "" = auto ("iwd")
+    QString modemBackend;    // "" = auto ("modemmanager")
 };
 
 inline bool operator==(const DeviceProfile &a, const DeviceProfile &b)
 {
     return a.batteryBackend == b.batteryBackend && a.batteryName == b.batteryName && a.statsBackend == b.statsBackend
            && a.displayBackend == b.displayBackend && a.displayBacklight == b.displayBacklight
-           && a.powerBackend == b.powerBackend && a.keysDevices == b.keysDevices && a.audioBackend == b.audioBackend;
+           && a.powerBackend == b.powerBackend && a.keysDevices == b.keysDevices && a.audioBackend == b.audioBackend
+           && a.wifiBackend == b.wifiBackend && a.modemBackend == b.modemBackend;
 }
 inline bool operator!=(const DeviceProfile &a, const DeviceProfile &b) { return !(a == b); }
 

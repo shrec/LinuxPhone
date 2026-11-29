@@ -14,25 +14,28 @@ import Revive.System
 
 Text { text: Battery.percent + "%" }                 // battery
 Text { text: "cpu " + SystemStats.cpuPercent + "%" } // load
-Slider { onMoved: Display.setPercent(value) }        // brightness (Display, Power, HardwareKeys, Audio: see below)
+Slider { onMoved: Display.setPercent(value) }        // brightness (Display, Power, HardwareKeys, Audio, Wifi, Modem: see below)
 ```
 
-(The Wi-Fi status and the other items in the list at the bottom are still in the old per-feature
-models; they move behind this layer one by one.)
+(The items in the list at the bottom are not behind this layer yet; they move one by one.)
 
 ## Layers
 
 ```
-QML                    Battery.percent, Display.percent, Audio.volume ...  stable API
+QML                    Battery.percent, Display.percent, Wifi.bars, Modem.state ...  stable API
   |
 front class            BatteryService, SystemStatsService, DisplayService,  shell/system/*service.*
-  |                    PowerService, KeysService, AudioService
+  |                    PowerService, KeysService, AudioService,
+  |                    WifiService, ModemService
   |                    QML_SINGLETON, Q_PROPERTYs, timers, throttling, change detection
 backend interface      BatteryBackend, SystemStatsBackend, DisplayBackend,  shell/system/backend.h
-  |                    PowerBackend, KeysBackend, AudioBackend
+  |                    PowerBackend, KeysBackend, AudioBackend,
+  |                    WifiBackend, ModemBackend
 backend                PowerSupplyBatteryBackend, ProcSystemStatsBackend    shell/system/backends.*
   |                    LogindDisplayBackend, LogindPowerBackend,            shell/system/linuxbackends.*
-  |                    EvdevKeysBackend, WpctlAudioBackend
+  |                    EvdevKeysBackend, WpctlAudioBackend,
+  |                    IwdWifiBackend                                       shell/system/iwdbackend.*
+  |                    ModemManagerBackend                                  shell/system/modembackend.*
   |                    picked by createBatteryBackend(profile) ...
 device profile         /etc/revive/device.json (optional)                   shell/src/deviceprofile.*
 ```
@@ -59,7 +62,9 @@ broken file means everything is auto-detected (a broken file logs a warning).
     "display": { "backend": "logind", "backlight": "ae94000.dsi.0" },
     "power":   { "backend": "logind" },
     "keys":    ["gpio-keys", "pm8941_pwrkey"],
-    "audio":   { "backend": "wpctl" }
+    "audio":   { "backend": "wpctl" },
+    "wifi":    { "backend": "iwd" },
+    "modem":   { "backend": "modemmanager" }
 }
 ```
 
@@ -73,6 +78,8 @@ broken file means everything is auto-detected (a broken file logs a warning).
 | `power.backend` | power backend id (systemd-logind `Reboot` / `PowerOff`, never a polkit prompt) | `logind` |
 | `keys` | list of evdev device names (as in `/proc/bus/input/devices`) to watch; when none of them exists the shell warns and auto-detects | every `/dev/input/event*` that has KEY_POWER, KEY_VOLUMEUP or KEY_VOLUMEDOWN |
 | `audio.backend` | audio backend id (the PipeWire default sink through `wpctl`) | `wpctl` |
+| `wifi.backend` | Wi-Fi backend id (iwd over the system D-Bus) | `iwd` |
+| `modem.backend` | modem backend id (ModemManager over the system D-Bus, read-only) | `modemmanager` |
 
 An unknown backend id logs a warning and falls back to the default backend.
 
@@ -104,9 +111,45 @@ An unknown backend id logs a warning and falls back to the default backend.
 | `Audio` | `volume` | output volume 0-100 (`volumeChanged`) |
 | | `stepVolume(int direction)` | one step (5%, capped at 100%) up for `direction > 0`, down for `< 0` |
 | | `volumeUpdated()` | signal: a step's new level was read back (not emitted for the initial read) |
+| `Wifi` | `available` | a Wi-Fi device exists (also while it is switched off) |
+| | `powered`, `scanning` | the radio is on / a scan runs |
+| | `connected` | associated with a network (what the status bar icon shows) |
+| | `connectedName` | SSID of the connected network, `""` when none |
+| | `bars` | 0-4 bars for the connected network (`signalBars` on its dBm) |
+| | `state` | the station state as the backend reports it (`connected`, `disconnected`, ...) |
+| | `connectingName` | SSID while a `connectTo` runs, `""` otherwise |
+| | `lastError` | text of the last failed request (`"what: reason"`), `""` otherwise |
+| | `active` | writable: set it while the quick settings panel is open; becoming true reads the device again |
+| | networks model | `Wifi` is also the list model of the visible networks (sorted: connected first, then strongest). Roles `name`, `path`, `bars` (0-4), `strength` (dBm), `secured`, `known` (a saved profile exists), `connected` |
+| | `scan()`, `setPowered(bool)` | scan for networks / switch the radio |
+| | `connectTo(path, passphrase)` | connects to the network with that object path (`path` role, SSIDs are not unique); an empty passphrase for open or saved networks; one connect at a time |
+| | `forget(path)` | deletes the saved profile of a known network |
+| | `refresh()` | reads the device now |
+| `Modem` | `available` | a modem object exists (ModemManager is running and sees a modem) |
+| | `state` | `failed`, `disabled`, `enabled`, `searching`, `registered`, `connected` and the other ModemManager states (`initializing`, `locked`, `disabling`, `enabling`, `disconnecting`, `connecting`, `unknown`); `""` while unavailable |
+| | `failedReason` | why the state is `failed`: `sim-missing`, `sim-error`, `unknown`; `""` otherwise |
+| | `simPresent` | a SIM object is attached to the modem |
+| | `operatorName` | operator of the network while registered, `""` otherwise |
+| | `signalPercent` | signal quality 0-100 while registered, -1 unknown |
+| | `accessTech` | `lte`, `umts`, `gsm`, `5gnr` while registered, else `""` |
+| | `bars` | 0-4 from `signalPercent` (`signalPercentToBars`: 1-25 one bar, 26-50 two, 51-75 three, 76-100 four) |
+| | `registered` | attached to a network (`registered`, `connected`, `connecting`, `disconnecting`) |
+| | `accessTechLabel` | `4G` for `lte`, `3G` for `umts`, `2G` for `gsm`, `5G` for `5gnr`, else `""` |
 
 Battery polls every 10 s, and at once when the charger's `online` flag changes (that flag is polled every
 2 s, which is cheap). SystemStats samples every 2 s.
+
+`Wifi` follows iwd's D-Bus signals (debounced by 150 ms) and also reads every 10 s, because the signal
+strength of the connected network does not come with a signal; the same poll feeds the status bar icon, so
+there is one iwd reader. Every D-Bus call is asynchronous. The iwd agent (which answers iwd's request for a
+passphrase while `connectTo` runs) belongs to the backend.
+
+`Modem` is read-only: it never enables, connects or dials. The `modemmanager` backend follows
+`InterfacesAdded` / `InterfacesRemoved` / `PropertiesChanged` on `org.freedesktop.ModemManager1` (debounced)
+and re-reads with one asynchronous `GetManagedObjects`; a 30 s timer only catches a missed signal.
+Measured on the Mi A2 (2026-11-29) with no SIM detected yet: `available` true, `state` `failed`,
+`failedReason` `sim-missing`, `simPresent` false. The status bar then shows the dimmed, slashed cellular
+icon, and quick settings say "no SIM" ("SIM არ არის" in Georgian).
 
 `HardwareKeys` only reports the hardware keys; it never grabs the devices, so the compositor keeps seeing them.
 What a key means is policy and stays in the shell. `Main.qml` wires it:
@@ -163,6 +206,7 @@ without a display. The QML module itself (`revive_system`) is only built with th
 
 | capability | today |
 | --- | --- |
-| Wi-Fi | `StatusModel` / `WifiModel` (iwd over D-Bus) |
-| modem | not implemented yet |
 | sensors | not implemented yet |
+| notifications | not implemented yet |
+| Bluetooth | not implemented yet |
+| GPS | not implemented yet |

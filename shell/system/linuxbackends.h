@@ -88,3 +88,7 @@ std::unique_ptr<PowerBackend> createPowerBackend(const DeviceProfile &profile);
 std::unique_ptr<KeysBackend> createKeysBackend(const DeviceProfile &profile);
 // profile.audioBackend: "" or "wpctl".
 std::unique_ptr<AudioBackend> createAudioBackend(const DeviceProfile &profile);
+// profile.wifiBackend: "" or "iwd" (iwd over the system bus; iwdbackend.cpp).
+std::unique_ptr<WifiBackend> createWifiBackend(const DeviceProfile &profile);
+// profile.modemBackend: "" or "modemmanager" (ModemManager over the system bus; modembackend.cpp).
+std::unique_ptr<ModemBackend> createModemBackend(const DeviceProfile &profile);

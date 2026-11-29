@@ -17,3 +17,7 @@ QList<Network> sortNetworks(QList<Network> networks);
 
 // Everything except an "open" network needs credentials.
 bool isSecured(const QString &type);
+
+// Status-bar bars (0-4) for the connected network of an already known list: the signal of the first
+// entry with connected == true, 0 when none is connected. See signalBars() in status.h.
+int connectedBars(const QList<Network> &networks);

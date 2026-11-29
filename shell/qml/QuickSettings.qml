@@ -29,7 +29,24 @@ Item {
     // Which power button waits for its confirming second tap: "", "reboot" or "poweroff". Resets after 3 s.
     property string armed: ""
 
-    Binding { target: WifiModel; property: "active"; value: shade.open }
+    Binding { target: Wifi; property: "active"; value: shade.open }
+
+    // The text of the read-only "mobile" line: operator and tech when registered, otherwise why not.
+    function mobileText() {
+        if (Modem.registered) {
+            const text = [Modem.operatorName, Modem.accessTechLabel].filter(s => s !== "").join(" ")
+            return text !== "" ? text : qsTr("connected")
+        }
+        if (Modem.failedReason === "sim-missing")
+            return qsTr("no SIM")
+        if (Modem.state === "locked")
+            return qsTr("SIM locked")
+        if (Modem.failedReason === "sim-error")
+            return qsTr("SIM error")
+        if (Modem.state === "searching" || Modem.state === "enabled" || Modem.state === "enabling" || Modem.state === "initializing")
+            return qsTr("searching")
+        return qsTr("modem off")
+    }
     onOpenChanged: {
         if (open) {
             Display.refresh()
@@ -110,10 +127,11 @@ Item {
         }
 
         // Quick tiles. Only Wi-Fi for now; more tiles (brightness, Bluetooth, rotation) go next to it.
+        // Under the tiles a read-only "mobile" line (Modem), shown while a modem exists.
         Item {
             id: tilesBox
             anchors { top: parent.top; left: parent.left; right: parent.right }
-            height: 76
+            height: 76 + (mobileLine.visible ? mobileLine.height + 4 : 0)
 
             Row {
                 id: tiles
@@ -124,9 +142,9 @@ Item {
                 Rectangle {
                     id: wifiTile
                     width: tiles.tileWidth; height: 64; radius: 10
-                    color: WifiModel.powered ? Theme.accent : Theme.background
-                    border { width: 1; color: WifiModel.powered ? Theme.accent : Theme.dim }
-                    opacity: WifiModel.available ? 1.0 : 0.4
+                    color: Wifi.powered ? Theme.accent : Theme.background
+                    border { width: 1; color: Wifi.powered ? Theme.accent : Theme.dim }
+                    opacity: Wifi.available ? 1.0 : 0.4
 
                     Column {
                         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 10; rightMargin: 10 }
@@ -135,24 +153,42 @@ Item {
                             width: parent.width
                             elide: Text.ElideRight
                             text: qsTr("wifi")
-                            color: WifiModel.powered ? Theme.background : Theme.text
+                            color: Wifi.powered ? Theme.background : Theme.text
                             font { family: Theme.mono; pixelSize: 14; bold: true }
                         }
                         Text {
                             width: parent.width
                             elide: Text.ElideRight
-                            text: !WifiModel.available ? qsTr("unavailable")
-                                : !WifiModel.powered ? qsTr("off")
-                                : WifiModel.connectedName !== "" ? WifiModel.connectedName
+                            text: !Wifi.available ? qsTr("unavailable")
+                                : !Wifi.powered ? qsTr("off")
+                                : Wifi.connectedName !== "" ? Wifi.connectedName
                                 : qsTr("not connected")
-                            color: WifiModel.powered ? Theme.background : Theme.dim
+                            color: Wifi.powered ? Theme.background : Theme.dim
                             font { family: Theme.mono; pixelSize: 11 }
                         }
                     }
                     TapHandler {
-                        enabled: WifiModel.available
-                        onTapped: WifiModel.setPowered(!WifiModel.powered)
+                        enabled: Wifi.available
+                        onTapped: Wifi.setPowered(!Wifi.powered)
                     }
+                }
+            }
+
+            // Mobile network, read-only: operator and tech when registered, otherwise the reason.
+            Row {
+                id: mobileLine
+                visible: Modem.available
+                anchors { top: tiles.bottom; topMargin: 6; left: parent.left; leftMargin: 14 }
+                spacing: 6
+                Text {
+                    text: qsTr("mobile")
+                    color: Theme.accent
+                    font { family: Theme.mono; pixelSize: 12; bold: true }
+                }
+                Text {
+                    text: shade.mobileText()
+                    color: Modem.registered ? Theme.text : Theme.dim
+                    font { family: Theme.mono; pixelSize: 12 }
                 }
             }
         }
@@ -289,15 +325,15 @@ Item {
                 Text {
                     id: scanLabel
                     anchors.centerIn: parent
-                    text: WifiModel.scanning ? qsTr("scanning...") : qsTr("scan")
+                    text: Wifi.scanning ? qsTr("scanning...") : qsTr("scan")
                     color: scanArea.enabled ? Theme.accent : Theme.dim
                     font { family: Theme.mono; pixelSize: 13 }
                 }
                 MouseArea {
                     id: scanArea
                     anchors.fill: parent
-                    enabled: WifiModel.available && WifiModel.powered && !WifiModel.scanning
-                    onClicked: WifiModel.scan()
+                    enabled: Wifi.available && Wifi.powered && !Wifi.scanning
+                    onClicked: Wifi.scan()
                 }
             }
         }
@@ -312,19 +348,19 @@ Item {
                 elide: Text.ElideRight
                 color: Theme.text
                 font { family: Theme.mono; pixelSize: 12 }
-                text: !WifiModel.available ? qsTr("wifi unavailable")
-                    : !WifiModel.powered ? qsTr("wifi off")
-                    : WifiModel.connectingName !== "" ? qsTr("connecting to %1...").arg(WifiModel.connectingName)
-                    : WifiModel.connectedName !== "" ? qsTr("connected: %1").arg(WifiModel.connectedName)
-                    : WifiModel.state
+                text: !Wifi.available ? qsTr("wifi unavailable")
+                    : !Wifi.powered ? qsTr("wifi off")
+                    : Wifi.connectingName !== "" ? qsTr("connecting to %1...").arg(Wifi.connectingName)
+                    : Wifi.connectedName !== "" ? qsTr("connected: %1").arg(Wifi.connectedName)
+                    : Wifi.state
             }
             Text {
-                visible: WifiModel.lastError !== ""
+                visible: Wifi.lastError !== ""
                 width: parent.width
                 elide: Text.ElideRight
                 color: Theme.dim
                 font { family: Theme.mono; pixelSize: 12 }
-                text: WifiModel.lastError
+                text: Wifi.lastError
             }
             Item { width: 1; height: 6 }
         }
@@ -333,7 +369,7 @@ Item {
             id: list
             anchors { top: info.bottom; bottom: powerBox.top; left: parent.left; right: parent.right }
             clip: true
-            model: WifiModel
+            model: Wifi
 
             delegate: Item {
                 id: row
@@ -392,7 +428,7 @@ Item {
                                 return
                             if (!row.secured || row.known) {
                                 shade.askPath = ""
-                                WifiModel.connectTo(row.path, "")
+                                Wifi.connectTo(row.path, "")
                             } else if (row.asking) {
                                 shade.askPath = ""
                             } else {
@@ -400,7 +436,7 @@ Item {
                                 shade.askPath = row.path
                             }
                         }
-                        onPressAndHold: if (row.known) WifiModel.forget(row.path)
+                        onPressAndHold: if (row.known) Wifi.forget(row.path)
                     }
                 }
 
@@ -462,7 +498,7 @@ Item {
                                         // Read everything first: clearing askPath unloads this form (and this handler).
                                         const networkPath = row.path
                                         const pass = input.text
-                                        WifiModel.connectTo(networkPath, pass)
+                                        Wifi.connectTo(networkPath, pass)
                                         shade.askPath = ""
                                         shade.passText = ""
                                     }
@@ -492,7 +528,7 @@ Item {
         Text {
             visible: list.count === 0 && text !== ""
             anchors { top: list.top; left: parent.left; leftMargin: 12; topMargin: 8 }
-            text: WifiModel.available && WifiModel.powered ? qsTr("no networks, try scan") : ""
+            text: Wifi.available && Wifi.powered ? qsTr("no networks, try scan") : ""
             color: Theme.dim
             font { family: Theme.mono; pixelSize: 12 }
         }

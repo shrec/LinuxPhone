@@ -1,8 +1,11 @@
 #pragma once
 #include <functional>
+#include <QList>
 #include <QString>
+#include "cellular.h"
 #include "status.h"
 #include "sysstats.h"
+#include "wifi.h"
 
 // Abstract backends of the Revive.System capabilities. A backend only knows how to read the device
 // (synchronously, cheaply, never throwing); polling, change detection and the QML API live in the
@@ -73,4 +76,56 @@ public:
     virtual void readVolume(std::function<void(bool ok, int percent)> done) = 0;
     // Changes the volume by `deltaPercent` (negative lowers it), capped at 100%.
     virtual void changeVolume(int deltaPercent, std::function<void(bool ok)> done) = 0;
+};
+
+// Wi-Fi: everything the front class needs after one look at the device.
+struct WifiState {
+    bool available = false;  // a Wi-Fi device exists (also while powered off)
+    bool powered = false;
+    bool scanning = false;
+    bool connected = false;  // associated with a network
+    QString state;           // the station state, e.g. "connected", "disconnected"; "" without a station
+    QString connectedName;   // SSID of the connected network, "" when none
+    int bars = 0;            // 0-4, signal of the connected network
+    QList<Network> networks; // visible networks, already sorted (sortNetworks)
+};
+
+// Wi-Fi backend. Everything is asynchronous and never throws: the state is pushed through `onState`
+// (after start() and after every change or refresh()), problems through `onError` ("what: reason").
+// Change detection, the list model and the QML API live in the front class (wifiservice.h).
+class WifiBackend {
+public:
+    virtual ~WifiBackend() = default;
+    virtual QString id() const = 0;
+    // Starts watching the device; call once. The handlers are called from the event loop.
+    virtual void start(std::function<void(const WifiState &state)> onState, std::function<void(const QString &error)> onError) = 0;
+    // Re-reads the device now (a state follows).
+    virtual void refresh() = 0;
+    virtual void scan() = 0;
+    virtual void setPowered(bool on) = 0;
+    // Both take the network's object path (Network::path): SSIDs are not unique. `done` is called once
+    // the attempt is over, whether it worked or not.
+    virtual void connectTo(const QString &path, const QString &passphrase, std::function<void()> done) = 0;
+    virtual void forget(const QString &path) = 0;
+};
+
+// Mobile network: the modem, as far as it can be read without a SIM or a data connection.
+struct ModemInfo {
+    bool available = false;    // a modem object exists
+    QString state;             // "failed", "disabled", "enabled", "searching", "registered", "connected" ... ("" when unavailable)
+    QString failedReason;      // "sim-missing", "sim-error", ... when state is "failed", else ""
+    bool simPresent = false;   // a SIM object is attached to the modem
+    QString operatorName;      // registered network operator, "" when unknown
+    int signalPercent = -1;    // 0-100, -1 unknown
+    QString accessTech;        // "lte", "umts", "gsm", "5gnr" or ""
+};
+
+// Modem backend, read-only: the state is pushed through `onInfo` after start() and after every change.
+class ModemBackend {
+public:
+    virtual ~ModemBackend() = default;
+    virtual QString id() const = 0;
+    virtual void start(std::function<void(const ModemInfo &info)> onInfo) = 0;
+    // Re-reads the modem now (an info follows).
+    virtual void refresh() = 0;
 };

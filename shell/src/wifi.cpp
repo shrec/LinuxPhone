@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include "status.h"
 #include <algorithm>
 
 QList<Network> sortNetworks(QList<Network> networks) {
@@ -14,4 +15,12 @@ QList<Network> sortNetworks(QList<Network> networks) {
 
 bool isSecured(const QString &type) {
     return type != QLatin1String("open");
+}
+
+int connectedBars(const QList<Network> &networks) {
+    for (const Network &n : networks) {
+        if (n.connected)
+            return signalBars(n.signal100dBm / 100);
+    }
+    return 0;
 }

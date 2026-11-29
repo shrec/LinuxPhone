@@ -114,6 +114,30 @@
         <source>close</source>
         <translation>დახურვა</translation>
     </message>
+    <message>
+        <source>mobile</source>
+        <translation>მობილური</translation>
+    </message>
+    <message>
+        <source>no SIM</source>
+        <translation>SIM არ არის</translation>
+    </message>
+    <message>
+        <source>SIM locked</source>
+        <translation>SIM დაბლოკილია</translation>
+    </message>
+    <message>
+        <source>SIM error</source>
+        <translation>SIM-ის შეცდომა</translation>
+    </message>
+    <message>
+        <source>modem off</source>
+        <translation>მოდემი გამორთულია</translation>
+    </message>
+    <message>
+        <source>searching</source>
+        <translation>ძებნა...</translation>
+    </message>
 </context>
 <context>
     <name>VolumeOsd</name>

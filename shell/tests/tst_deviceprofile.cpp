@@ -198,6 +198,16 @@ private slots:
             "{\"display\": \"ae94000\", \"power\": [1], \"keys\": \"gpio-keys\", \"audio\": {\"backend\": 3}}");
         QVERIFY(p == DeviceProfile());
     }
+    void parsesTheWifiAndModemKeys() {
+        const DeviceProfile p = parseDeviceProfile("{\"wifi\": {\"backend\": \" iwd \"}, \"modem\": {\"backend\": \"modemmanager\"}}");
+        QCOMPARE(p.wifiBackend, QString("iwd"));
+        QCOMPARE(p.modemBackend, QString("modemmanager"));
+        QVERIFY(p != DeviceProfile());
+    }
+    void wifiAndModemWrongTypesAreIgnored() {
+        const DeviceProfile p = parseDeviceProfile("{\"wifi\": \"iwd\", \"modem\": {\"backend\": 7}}");
+        QVERIFY(p == DeviceProfile());
+    }
 
     // Backlight discovery with a temp directory standing in for /sys/class/backlight.
     void noBacklightGivesAnInvalidDevice() {

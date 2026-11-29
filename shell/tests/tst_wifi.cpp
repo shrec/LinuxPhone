@@ -1,4 +1,5 @@
 #include <QtTest>
+#include "status.h"
 #include "wifi.h"
 
 static Network net(const QString &name, int signal100dBm, bool connected = false) {
@@ -59,6 +60,16 @@ private slots:
         QFETCH(QString, type);
         QFETCH(bool, secured);
         QCOMPARE(::isSecured(type), secured);
+    }
+    void connectedBarsUsesTheConnectedNetwork() {
+        // -30 dBm is excellent, -85 dBm is poor: the strong neighbour must not leak into the status icon.
+        const QList<Network> list = {net("strong", -3000), net("home", -8500, true)};
+        QCOMPARE(connectedBars(list), signalBars(-85));
+        QVERIFY(connectedBars(list) < signalBars(-30));
+    }
+    void connectedBarsIsZeroWithoutAConnection() {
+        QCOMPARE(connectedBars({}), 0);
+        QCOMPARE(connectedBars({net("a", -3000), net("b", -4000)}), 0);
     }
 };
 

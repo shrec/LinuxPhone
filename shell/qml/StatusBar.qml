@@ -71,6 +71,26 @@ Rectangle {
         anchors { right: clock.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
         spacing: 10
 
+        // Cellular: four rising bars, shown only while ModemManager has a modem. Bars when registered,
+        // the access tech ("4G") next to them; dimmed with a slash when the modem failed (no SIM).
+        Row {
+            visible: Modem.available
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 3
+            CellularIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                bars: Modem.bars
+                active: Modem.registered
+                slashed: Modem.state === "failed" || Modem.failedReason !== ""
+            }
+            Text {
+                visible: Modem.registered && Modem.accessTechLabel !== ""
+                anchors.verticalCenter: parent.verticalCenter
+                text: Modem.accessTechLabel; color: Theme.text
+                font { family: Theme.mono; pixelSize: 11 }
+            }
+        }
+
         // Wi-Fi: dot and arcs fan; a dim "x" when not connected.
         Row {
             anchors.verticalCenter: parent.verticalCenter
@@ -78,11 +98,11 @@ Rectangle {
             WifiIcon {
                 id: wifi
                 anchors.verticalCenter: parent.verticalCenter
-                bars: StatusModel.wifiBars
-                active: StatusModel.wifiConnected
+                bars: Wifi.bars
+                active: Wifi.connected
             }
             Text {
-                visible: !StatusModel.wifiConnected
+                visible: !Wifi.connected
                 anchors.verticalCenter: parent.verticalCenter
                 text: "x"; color: Theme.dim
                 font { family: Theme.mono; pixelSize: 11 }

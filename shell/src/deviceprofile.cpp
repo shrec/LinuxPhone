@@ -49,6 +49,10 @@ DeviceProfile parseDeviceProfile(const QByteArray &json, QString *error)
     p.powerBackend = stringKey(power, "backend");
     const QJsonObject audio = root.value(QLatin1String("audio")).toObject();
     p.audioBackend = stringKey(audio, "backend");
+    const QJsonObject wifi = root.value(QLatin1String("wifi")).toObject();
+    p.wifiBackend = stringKey(wifi, "backend");
+    const QJsonObject modem = root.value(QLatin1String("modem")).toObject();
+    p.modemBackend = stringKey(modem, "backend");
     // "keys" is a list of device names; entries that are not non-empty strings are skipped.
     const QJsonArray keys = root.value(QLatin1String("keys")).toArray();
     for (const QJsonValue &v : keys) {
