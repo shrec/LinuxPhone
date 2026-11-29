@@ -143,6 +143,10 @@
         <translation>ბრუნვა</translation>
     </message>
     <message>
+        <source>auto</source>
+        <translation>ავტო</translation>
+    </message>
+    <message>
         <source>locked</source>
         <translation>ჩაკეტილი</translation>
     </message>
