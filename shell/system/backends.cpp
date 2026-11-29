@@ -1,6 +1,8 @@
 #include "backends.h"
 #include <QDebug>
+#include <QDir>
 #include <QFile>
+#include <QStringList>
 
 PowerSupplyBatteryBackend::PowerSupplyBatteryBackend(const QString &root, const QString &name)
     : m_root(root), m_name(name)
@@ -37,6 +39,39 @@ std::unique_ptr<SystemStatsBackend> createSystemStatsBackend(const DeviceProfile
     if (!profile.statsBackend.isEmpty() && profile.statsBackend != QLatin1String("proc"))
         qWarning() << "unknown stats backend" << profile.statsBackend << "- using proc";
     return std::make_unique<ProcSystemStatsBackend>(procRoot);
+}
+
+int readSysfsInt(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return -1;
+    bool ok = false;
+    const int value = f.readAll().trimmed().toInt(&ok);
+    return ok ? value : -1;
+}
+
+BacklightDevice findBacklightDevice(const QString &root, const QString &name)
+{
+    const QDir dir(root);
+    QStringList names = dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name);
+    // The configured device first; an unknown or unusable name falls back to the name-ordered scan.
+    if (!name.isEmpty() && names.contains(name)) {
+        names.removeAll(name);
+        names.prepend(name);
+    }
+    for (const QString &candidate : std::as_const(names)) {
+        const QString path = dir.filePath(candidate);
+        const int max = readSysfsInt(path + QStringLiteral("/max_brightness"));
+        if (max <= 0)
+            continue;
+        BacklightDevice d;
+        d.name = candidate;
+        d.dir = path;
+        d.max = max;
+        return d;
+    }
+    return BacklightDevice();
 }
 
 DeviceProfile systemDeviceProfile()

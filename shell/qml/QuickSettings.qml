@@ -1,5 +1,6 @@
 import QtQuick
 import Revive.Shell
+import Revive.System
 
 // Quick settings shade, Android style: this item fills the whole quick settings window. The panel
 // hangs from the top edge and slides with `progress` (0 = hidden, 1 = fully open); the area below
@@ -31,13 +32,13 @@ Item {
     Binding { target: WifiModel; property: "active"; value: shade.open }
     onOpenChanged: {
         if (open) {
-            BacklightModel.refresh()
+            Display.refresh()
             ThemeModel.reload()  // picks up theme files dropped in since the last time
         } else {
             askPath = ""
             passText = ""
             armed = ""
-            PowerModel.clearError()
+            Power.clearError()
         }
     }
 
@@ -52,11 +53,11 @@ Item {
             armed = ""
             armTimer.stop()
             if (which === "reboot")
-                PowerModel.reboot()
+                Power.reboot()
             else
-                PowerModel.powerOff()
+                Power.powerOff()
         } else {
-            PowerModel.clearError()
+            Power.clearError()
             armed = which
             armTimer.restart()
         }
@@ -162,7 +163,7 @@ Item {
             id: brightnessRow
             anchors { top: tilesBox.bottom; left: parent.left; right: parent.right }
             height: 48
-            opacity: BacklightModel.available ? 1.0 : 0.4
+            opacity: Display.available ? 1.0 : 0.4
 
             Text {
                 id: sun
@@ -174,7 +175,7 @@ Item {
             Item {
                 id: slider
                 anchors { left: sun.right; leftMargin: 16; right: parent.right; rightMargin: 24; top: parent.top; bottom: parent.bottom }
-                readonly property real fraction: Math.max(0, Math.min(100, BacklightModel.percent)) / 100
+                readonly property real fraction: Math.max(0, Math.min(100, Display.percent)) / 100
 
                 Rectangle {
                     id: track
@@ -199,16 +200,16 @@ Item {
 
                 MouseArea {
                     anchors { fill: parent; leftMargin: -12; rightMargin: -12 }
-                    enabled: BacklightModel.available
+                    enabled: Display.available
                     preventStealing: true
                     function apply(mouseX) {
                         const x = mouseX - 12
-                        BacklightModel.setPercent(Math.round(Math.max(0, Math.min(1, x / track.width)) * 100))
+                        Display.setPercent(Math.round(Math.max(0, Math.min(1, x / track.width)) * 100))
                     }
                     onPressed: (mouse) => apply(mouse.x)
                     onPositionChanged: (mouse) => { if (pressed) apply(mouse.x) }
-                    onReleased: BacklightModel.commit()
-                    onCanceled: BacklightModel.commit()
+                    onReleased: Display.commit()
+                    onCanceled: Display.commit()
                 }
             }
         }
@@ -538,10 +539,10 @@ Item {
             }
 
             Text {
-                visible: PowerModel.lastError !== ""
+                visible: Power.lastError !== ""
                 width: parent.width
                 wrapMode: Text.WordWrap
-                text: PowerModel.lastError
+                text: Power.lastError
                 color: Theme.dim
                 font { family: Theme.mono; pixelSize: 12 }
             }

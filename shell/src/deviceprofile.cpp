@@ -1,6 +1,7 @@
 #include "deviceprofile.h"
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -41,6 +42,20 @@ DeviceProfile parseDeviceProfile(const QByteArray &json, QString *error)
     p.batteryName = stringKey(battery, "name");
     const QJsonObject stats = root.value(QLatin1String("stats")).toObject();
     p.statsBackend = stringKey(stats, "backend");
+    const QJsonObject display = root.value(QLatin1String("display")).toObject();
+    p.displayBackend = stringKey(display, "backend");
+    p.displayBacklight = stringKey(display, "backlight");
+    const QJsonObject power = root.value(QLatin1String("power")).toObject();
+    p.powerBackend = stringKey(power, "backend");
+    const QJsonObject audio = root.value(QLatin1String("audio")).toObject();
+    p.audioBackend = stringKey(audio, "backend");
+    // "keys" is a list of device names; entries that are not non-empty strings are skipped.
+    const QJsonArray keys = root.value(QLatin1String("keys")).toArray();
+    for (const QJsonValue &v : keys) {
+        const QString name = v.isString() ? v.toString().trimmed() : QString();
+        if (!name.isEmpty())
+            p.keysDevices.append(name);
+    }
     return p;
 }
 

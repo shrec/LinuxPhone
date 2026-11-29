@@ -39,6 +39,21 @@ std::unique_ptr<BatteryBackend> createBatteryBackend(const DeviceProfile &profil
 std::unique_ptr<SystemStatsBackend> createSystemStatsBackend(const DeviceProfile &profile,
                                                              const QString &procRoot = QStringLiteral("/proc"));
 
+// A backlight directory under /sys/class/backlight.
+struct BacklightDevice {
+    QString name;  // directory name, e.g. "ae94000.dsi.0"
+    QString dir;   // full path
+    int max = 0;   // max_brightness; 0 = no device found
+    bool isValid() const { return max > 0; }
+};
+
+// The backlight called `name` under `root`; when `name` is empty or not a usable device, the first
+// device (in name order) with a readable max_brightness > 0. An invalid BacklightDevice when none.
+BacklightDevice findBacklightDevice(const QString &root, const QString &name = QString());
+
+// A sysfs attribute as a number; -1 when missing or malformed.
+int readSysfsInt(const QString &path);
+
 // The device profile of this machine (deviceProfilePath()); a broken file logs a warning and gives an
 // empty profile, i.e. everything auto-detected.
 DeviceProfile systemDeviceProfile();

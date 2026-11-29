@@ -6,13 +6,21 @@ qt_add_library(revive_system_core STATIC backend.h backends.h backends.cpp)
 target_include_directories(revive_system_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(revive_system_core PUBLIC revive_core)
 
+# revive_system_linux: the generic Linux backends of Display, Power, Keys and Audio (logind over D-Bus,
+# wlopm, wpctl, evdev) and their factories. Linux only; the Qt6::Core-only parts stay in revive_system_core.
 # revive_system: the QML module Revive.System (singleton front classes). STATIC for now, linked into
 # revive-shell; drop STATIC to ship it as a plugin that other QML apps import.
 if(UNIX AND NOT APPLE)
+find_package(Qt6 REQUIRED COMPONENTS DBus)
+qt_add_library(revive_system_linux STATIC linuxbackends.h linuxbackends.cpp)
+target_link_libraries(revive_system_linux PUBLIC revive_system_core Qt6::DBus)
+
 qt_add_qml_module(revive_system
     URI Revive.System
     VERSION 1.0
     STATIC
-    SOURCES batteryservice.h batteryservice.cpp systemstatsservice.h systemstatsservice.cpp)
-target_link_libraries(revive_system PUBLIC revive_system_core Qt6::Qml)
+    SOURCES batteryservice.h batteryservice.cpp systemstatsservice.h systemstatsservice.cpp
+            displayservice.h displayservice.cpp powerservice.h powerservice.cpp
+            keysservice.h keysservice.cpp audioservice.h audioservice.cpp)
+target_link_libraries(revive_system PUBLIC revive_system_core revive_system_linux Qt6::Qml)
 endif()

@@ -1,0 +1,90 @@
+#pragma once
+#include <functional>
+#include <memory>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include "backend.h"
+#include "backends.h"
+#include "deviceprofile.h"
+
+// The generic Linux backends of Display, Power, Keys and Audio, and their factories. They talk to
+// systemd-logind (QtDBus), wlopm, wpctl and /dev/input, so unlike backends.h this part is Linux only
+// and lives in its own library (revive_system_linux). The ids are what device.json selects.
+
+// Display: brightness through systemd-logind (Session.SetBrightness, lets the active session write the
+// backlight without root), screen power through `wlopm --on/--off *` (DPMS under phoc).
+class LogindDisplayBackend : public QObject, public DisplayBackend {
+public:
+    explicit LogindDisplayBackend(const BacklightDevice &device, QObject *parent = nullptr);
+    QString id() const override { return QStringLiteral("logind"); }
+    int maxBrightness() const override { return m_device.max; }
+    int readBrightness() override;
+    void writeBrightness(int value) override;
+    void setScreenPower(bool on) override;
+
+private:
+    BacklightDevice m_device;
+};
+
+// Power: Manager.Reboot / PowerOff on the system bus, interactive=false (never ask polkit for a password).
+class LogindPowerBackend : public QObject, public PowerBackend {
+public:
+    explicit LogindPowerBackend(QObject *parent = nullptr);
+    QString id() const override { return QStringLiteral("logind"); }
+    void reboot(std::function<void(const QString &error)> done) override;
+    void powerOff(std::function<void(const QString &error)> done) override;
+
+private:
+    void call(const QString &method, std::function<void(const QString &error)> done);
+};
+
+class QSocketNotifier;
+
+// Keys: /dev/input/event* read through evdev, read-only and non-blocking, never EVIOCGRAB. Watches the
+// devices whose name is in `names`; with an empty list (or when none matches) every device that has
+// KEY_POWER, KEY_VOLUMEUP or KEY_VOLUMEDOWN.
+class EvdevKeysBackend : public QObject, public KeysBackend {
+public:
+    explicit EvdevKeysBackend(const QStringList &names = QStringList(), const QString &inputRoot = QStringLiteral("/dev/input"),
+                              QObject *parent = nullptr);
+    ~EvdevKeysBackend() override;
+    QString id() const override { return QStringLiteral("evdev"); }
+    void start(std::function<void()> power, std::function<void(int direction)> volume) override;
+
+private:
+    struct Device {
+        int fd;
+        QSocketNotifier *notifier;
+    };
+    int openDevices(const QStringList &names);
+    void onDeviceReadable(int fd);
+    void closeDevice(int fd);
+
+    QStringList m_names;
+    QString m_root;
+    QList<Device> m_devices;
+    std::function<void()> m_power;
+    std::function<void(int)> m_volume;
+};
+
+// Audio: the PipeWire default sink through `wpctl`.
+class WpctlAudioBackend : public QObject, public AudioBackend {
+public:
+    explicit WpctlAudioBackend(QObject *parent = nullptr);
+    QString id() const override { return QStringLiteral("wpctl"); }
+    void readVolume(std::function<void(bool ok, int percent)> done) override;
+    void changeVolume(int deltaPercent, std::function<void(bool ok)> done) override;
+};
+
+// Factories. An unknown backend id in the profile logs a warning and falls back to the default.
+// profile.displayBackend: "" or "logind"; profile.displayBacklight picks the sysfs device.
+std::unique_ptr<DisplayBackend> createDisplayBackend(const DeviceProfile &profile,
+                                                     const QString &backlightRoot = QStringLiteral("/sys/class/backlight"));
+// profile.powerBackend: "" or "logind".
+std::unique_ptr<PowerBackend> createPowerBackend(const DeviceProfile &profile);
+// profile.keysDevices: device names to watch; empty = auto-detect.
+std::unique_ptr<KeysBackend> createKeysBackend(const DeviceProfile &profile);
+// profile.audioBackend: "" or "wpctl".
+std::unique_ptr<AudioBackend> createAudioBackend(const DeviceProfile &profile);

@@ -1,20 +1,30 @@
 #pragma once
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 // Per-device choices read from /etc/revive/device.json. The file is optional and so is every key:
-// an empty string means "auto-detect". Pure data, Qt6::Core only.
+// an empty string (or list) means "auto-detect". Pure data, Qt6::Core only.
 //
-//   {"battery": {"backend": "power_supply", "name": "qcom-battery"}, "stats": {"backend": "proc"}}
+//   {"battery": {"backend": "power_supply", "name": "qcom-battery"}, "stats": {"backend": "proc"},
+//    "display": {"backend": "logind", "backlight": "ae94000.dsi.0"}, "power": {"backend": "logind"},
+//    "keys": ["gpio-keys", "pm8941_pwrkey"], "audio": {"backend": "wpctl"}}
 struct DeviceProfile {
     QString batteryBackend;  // "" = auto ("power_supply")
     QString batteryName;     // power_supply directory name; "" = the first supply of type Battery
     QString statsBackend;    // "" = auto ("proc")
+    QString displayBackend;  // "" = auto ("logind": brightness through logind, screen power through wlopm)
+    QString displayBacklight;  // /sys/class/backlight directory name; "" = the first usable device
+    QString powerBackend;    // "" = auto ("logind")
+    QStringList keysDevices; // evdev device names to watch; empty = auto-detect by key bits
+    QString audioBackend;    // "" = auto ("wpctl")
 };
 
 inline bool operator==(const DeviceProfile &a, const DeviceProfile &b)
 {
-    return a.batteryBackend == b.batteryBackend && a.batteryName == b.batteryName && a.statsBackend == b.statsBackend;
+    return a.batteryBackend == b.batteryBackend && a.batteryName == b.batteryName && a.statsBackend == b.statsBackend
+           && a.displayBackend == b.displayBackend && a.displayBacklight == b.displayBacklight
+           && a.powerBackend == b.powerBackend && a.keysDevices == b.keysDevices && a.audioBackend == b.audioBackend;
 }
 inline bool operator!=(const DeviceProfile &a, const DeviceProfile &b) { return !(a == b); }
 

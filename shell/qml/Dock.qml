@@ -47,12 +47,10 @@ Rectangle {
                     width: 56; height: 56; radius: 16
                     color: "transparent"
                     border { color: tap.pressed ? Theme.accent : "transparent"; width: 1 }
-                    Image {
+                    DockIcon {
                         anchors.centerIn: parent
                         width: 32; height: 32
-                        source: "qrc:/qt/qml/Revive/Shell/icons/" + slot.modelData.icon + ".svg"
-                        sourceSize: Qt.size(96, 96)
-                        fillMode: Image.PreserveAspectFit
+                        name: slot.modelData.icon
                     }
                 }
                 TapHandler {

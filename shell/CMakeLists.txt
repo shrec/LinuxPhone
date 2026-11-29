@@ -47,15 +47,13 @@ if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS WaylandClient DBus LinguistTools)
 qt_add_executable(revive-shell src/main.cpp src/appmodel.cpp src/appmodel.h src/iconprovider.h
     src/toplevelmodel.cpp src/toplevelmodel.h src/statusmodel.cpp src/statusmodel.h
-    src/wifimodel.cpp src/wifimodel.h src/backlightmodel.cpp src/backlightmodel.h
-    src/powermodel.cpp src/powermodel.h src/hwkeys.cpp src/hwkeys.h
+    src/wifimodel.cpp src/wifimodel.h
     src/thememodel.cpp src/thememodel.h src/languagemodel.cpp src/languagemodel.h)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(revive-shell
     URI Revive.Shell
     VERSION 1.0
-    QML_FILES qml/Main.qml qml/Theme.qml qml/StatusBar.qml qml/QuickSettings.qml qml/WifiIcon.qml qml/Launcher.qml qml/Dock.qml qml/HomeClock.qml qml/VolumeOsd.qml
-    RESOURCES icons/phone.svg icons/messages.svg icons/contacts.svg icons/camera.svg)
+    QML_FILES qml/Main.qml qml/Theme.qml qml/StatusBar.qml qml/QuickSettings.qml qml/WifiIcon.qml qml/Launcher.qml qml/Dock.qml qml/DockIcon.qml qml/HomeClock.qml qml/VolumeOsd.qml)
 # Translations: the .qm files are embedded under :/i18n (LanguageModel lists them).
 qt_add_translations(revive-shell TS_FILES i18n/revive-shell_ka.ts)
 # zwlr_foreign_toplevel_management_v1 client code, generated at build time.

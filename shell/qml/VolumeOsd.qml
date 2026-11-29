@@ -1,11 +1,12 @@
 import QtQuick
 import Revive.Shell
+import Revive.System
 
 // Volume bar near the top of the screen: shown for 1.5 s after each volume step.
 Rectangle {
     id: osd
     property bool shown: false
-    readonly property int level: Math.max(0, Math.min(100, HwKeys.volume))
+    readonly property int level: Math.max(0, Math.min(100, Audio.volume))
 
     color: Theme.panel
     border.color: Theme.dim

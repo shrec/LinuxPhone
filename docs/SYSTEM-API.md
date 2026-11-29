@@ -14,6 +14,7 @@ import Revive.System
 
 Text { text: Battery.percent + "%" }                 // battery
 Text { text: "cpu " + SystemStats.cpuPercent + "%" } // load
+Slider { onMoved: Display.setPercent(value) }        // brightness (Display, Power, HardwareKeys, Audio: see below)
 ```
 
 (The Wi-Fi status and the other items in the list at the bottom are still in the old per-feature
@@ -22,15 +23,18 @@ models; they move behind this layer one by one.)
 ## Layers
 
 ```
-QML                    Battery.percent, SystemStats.cpuPercent ...      stable API
+QML                    Battery.percent, Display.percent, Audio.volume ...  stable API
   |
-front class            BatteryService, SystemStatsService               shell/system/*service.*
-  |                    QML_SINGLETON, Q_PROPERTYs, timers, change detection
-backend interface      BatteryBackend, SystemStatsBackend               shell/system/backend.h
-  |
-backend                PowerSupplyBatteryBackend, ProcSystemStatsBackend shell/system/backends.*
+front class            BatteryService, SystemStatsService, DisplayService,  shell/system/*service.*
+  |                    PowerService, KeysService, AudioService
+  |                    QML_SINGLETON, Q_PROPERTYs, timers, throttling, change detection
+backend interface      BatteryBackend, SystemStatsBackend, DisplayBackend,  shell/system/backend.h
+  |                    PowerBackend, KeysBackend, AudioBackend
+backend                PowerSupplyBatteryBackend, ProcSystemStatsBackend    shell/system/backends.*
+  |                    LogindDisplayBackend, LogindPowerBackend,            shell/system/linuxbackends.*
+  |                    EvdevKeysBackend, WpctlAudioBackend
   |                    picked by createBatteryBackend(profile) ...
-device profile         /etc/revive/device.json (optional)               shell/src/deviceprofile.*
+device profile         /etc/revive/device.json (optional)                   shell/src/deviceprofile.*
 ```
 
 - `shell/src` (target `revive_core`, Qt6::Core only) holds the pure logic: file parsers and the profile
@@ -51,7 +55,11 @@ broken file means everything is auto-detected (a broken file logs a warning).
 ```json
 {
     "battery": { "backend": "power_supply", "name": "qcom-battery" },
-    "stats":   { "backend": "proc" }
+    "stats":   { "backend": "proc" },
+    "display": { "backend": "logind", "backlight": "ae94000.dsi.0" },
+    "power":   { "backend": "logind" },
+    "keys":    ["gpio-keys", "pm8941_pwrkey"],
+    "audio":   { "backend": "wpctl" }
 }
 ```
 
@@ -60,6 +68,11 @@ broken file means everything is auto-detected (a broken file logs a warning).
 | `battery.backend` | battery backend id | `power_supply` |
 | `battery.name` | directory under `/sys/class/power_supply` to use; an unknown name falls back to the default | the first supply whose `type` is `Battery` |
 | `stats.backend` | CPU/RAM backend id | `proc` |
+| `display.backend` | display backend id: brightness through systemd-logind, screen power through `wlopm` | `logind` |
+| `display.backlight` | directory under `/sys/class/backlight` to use; an unknown or unusable name falls back to the default | the first device (in name order) with a `max_brightness` above 0 |
+| `power.backend` | power backend id (systemd-logind `Reboot` / `PowerOff`, never a polkit prompt) | `logind` |
+| `keys` | list of evdev device names (as in `/proc/bus/input/devices`) to watch; when none of them exists the shell warns and auto-detects | every `/dev/input/event*` that has KEY_POWER, KEY_VOLUMEUP or KEY_VOLUMEDOWN |
+| `audio.backend` | audio backend id (the PipeWire default sink through `wpctl`) | `wpctl` |
 
 An unknown backend id logs a warning and falls back to the default backend.
 
@@ -76,9 +89,41 @@ An unknown backend id logs a warning and falls back to the default backend.
 | `SystemStats` | `cpuPercent` | busy share of all cores over the last 2 s, -1 until two samples exist |
 | | `memUsedPercent` | (MemTotal - MemAvailable) / MemTotal, -1 when unknown |
 | | `memUsedMiB`, `memTotalMiB` | the same in MiB, -1 when unknown |
+| `Display` | `available` | the device has a backlight |
+| | `percent` | brightness 0-100 (`percentChanged`) |
+| | `screenOn` | the screen is powered, as last set (`screenOnChanged`) |
+| | `setPercent(int)` | sets the brightness; clamped to a 5% floor, shown at once, written at most every 50 ms (the last value always goes out) |
+| | `commit()` | sends a still pending brightness now (call on release) |
+| | `refresh()` | re-reads the device (call when the shade opens); ignored while a write is pending |
+| | `toggleScreen()`, `setScreenOn(bool)` | screen on / off (DPMS); `setScreenOn` does nothing when already in that state |
+| `Power` | `reboot()`, `powerOff()` | restart / power off, asynchronous |
+| | `lastError` | text of the last failed request, `""` otherwise (`lastErrorChanged`) |
+| | `clearError()` | clears `lastError` |
+| `HardwareKeys` | `powerPressed()` | signal: the power key went down |
+| | `volumeStep(int direction)` | signal: +1 volume up, -1 volume down; repeats while the key is held |
+| `Audio` | `volume` | output volume 0-100 (`volumeChanged`) |
+| | `stepVolume(int direction)` | one step (5%, capped at 100%) up for `direction > 0`, down for `< 0` |
+| | `volumeUpdated()` | signal: a step's new level was read back (not emitted for the initial read) |
 
 Battery polls every 10 s, and at once when the charger's `online` flag changes (that flag is polled every
 2 s, which is cheap). SystemStats samples every 2 s.
+
+`HardwareKeys` only reports the hardware keys; it never grabs the devices, so the compositor keeps seeing them.
+What a key means is policy and stays in the shell. `Main.qml` wires it:
+
+```qml
+Connections { target: HardwareKeys
+    function onPowerPressed() { Display.toggleScreen() }
+    function onVolumeStep(direction) { Audio.stepVolume(direction) }
+}
+Connections { target: Audio; function onVolumeUpdated() { volumeOsd.show() } }
+```
+
+`Audio` runs one backend job at a time: key auto-repeat is faster than `wpctl`, so steps that arrive
+meanwhile are summed and sent as one change afterwards.
+
+It is not called `Keys`: QtQuick's attached `Keys` wins that name in QML whatever the import order, so
+`Connections { target: Keys }` silently never fired (measured on the Mi A2).
 
 ## Adding a capability
 
@@ -118,10 +163,6 @@ without a display. The QML module itself (`revive_system`) is only built with th
 
 | capability | today |
 | --- | --- |
-| backlight | `BacklightModel` (`shell/src/backlight*`) |
-| power / reboot | `PowerModel` |
-| hardware keys, screen power | `hwkeys.*` |
-| volume | `volume.*` |
 | Wi-Fi | `StatusModel` / `WifiModel` (iwd over D-Bus) |
 | modem | not implemented yet |
 | sensors | not implemented yet |

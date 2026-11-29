@@ -177,6 +177,68 @@ private slots:
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression("unknown stats backend"));
         QCOMPARE(createSystemStatsBackend(p, dir.path())->id(), QString("proc"));
     }
+
+    // Display, Power, Keys and Audio keys of the profile.
+    void parsesTheDisplayPowerKeysAndAudioKeys() {
+        const DeviceProfile p = parseDeviceProfile(
+            "{\"display\": {\"backend\": \"logind\", \"backlight\": \" ae94000.dsi.0 \"}, \"power\": {\"backend\": \"logind\"},"
+            " \"keys\": [\"gpio-keys\", \" pm8941_pwrkey \"], \"audio\": {\"backend\": \"wpctl\"}}");
+        QCOMPARE(p.displayBackend, QString("logind"));
+        QCOMPARE(p.displayBacklight, QString("ae94000.dsi.0"));
+        QCOMPARE(p.powerBackend, QString("logind"));
+        QCOMPARE(p.keysDevices, QStringList({"gpio-keys", "pm8941_pwrkey"}));
+        QCOMPARE(p.audioBackend, QString("wpctl"));
+    }
+    void keysSkipsEntriesThatAreNotNames() {
+        const DeviceProfile p = parseDeviceProfile("{\"keys\": [\"gpio-keys\", 5, \"\", null, [\"x\"], \"  \"]}");
+        QCOMPARE(p.keysDevices, QStringList({"gpio-keys"}));
+    }
+    void displayPowerKeysAudioWrongTypesAreIgnored() {
+        const DeviceProfile p = parseDeviceProfile(
+            "{\"display\": \"ae94000\", \"power\": [1], \"keys\": \"gpio-keys\", \"audio\": {\"backend\": 3}}");
+        QVERIFY(p == DeviceProfile());
+    }
+
+    // Backlight discovery with a temp directory standing in for /sys/class/backlight.
+    void noBacklightGivesAnInvalidDevice() {
+        QTemporaryDir dir;
+        QVERIFY(!findBacklightDevice(dir.path()).isValid());
+        QVERIFY(!findBacklightDevice(dir.path() + "/missing").isValid());
+    }
+    void firstUsableBacklightIsPickedInNameOrder() {
+        QTemporaryDir dir;
+        makeSupply(dir.path(), "a-broken", {{"max_brightness", "zero\n"}});
+        makeSupply(dir.path(), "b-panel", {{"max_brightness", "255\n"}, {"brightness", "100\n"}});
+        makeSupply(dir.path(), "c-other", {{"max_brightness", "100\n"}});
+        const BacklightDevice d = findBacklightDevice(dir.path());
+        QVERIFY(d.isValid());
+        QCOMPARE(d.name, QString("b-panel"));
+        QCOMPARE(d.max, 255);
+        QCOMPARE(readSysfsInt(d.dir + "/brightness"), 100);
+    }
+    void profileNamePicksThatBacklight() {
+        QTemporaryDir dir;
+        makeSupply(dir.path(), "b-panel", {{"max_brightness", "255\n"}});
+        makeSupply(dir.path(), "c-other", {{"max_brightness", "100\n"}});
+        const BacklightDevice d = findBacklightDevice(dir.path(), "c-other");
+        QCOMPARE(d.name, QString("c-other"));
+        QCOMPARE(d.max, 100);
+    }
+    void unknownOrUnusableBacklightNameFallsBackToTheFirst() {
+        QTemporaryDir dir;
+        makeSupply(dir.path(), "b-panel", {{"max_brightness", "255\n"}});
+        makeSupply(dir.path(), "c-other", {{"max_brightness", "0\n"}});
+        QCOMPARE(findBacklightDevice(dir.path(), "does-not-exist").name, QString("b-panel"));
+        QCOMPARE(findBacklightDevice(dir.path(), "c-other").name, QString("b-panel"));
+    }
+    void sysfsIntIsMinusOneWhenMissingOrMalformed() {
+        QTemporaryDir dir;
+        writeFile(dir.filePath("n"), "42\n");
+        writeFile(dir.filePath("bad"), "forty-two\n");
+        QCOMPARE(readSysfsInt(dir.filePath("n")), 42);
+        QCOMPARE(readSysfsInt(dir.filePath("bad")), -1);
+        QCOMPARE(readSysfsInt(dir.filePath("absent")), -1);
+    }
 };
 
 QTEST_MAIN(TstDeviceProfile)

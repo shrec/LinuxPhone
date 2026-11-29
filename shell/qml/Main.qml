@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import org.kde.layershell 1.0 as LayerShell
 import Revive.Shell
+import Revive.System
 
 // Non-visual root: three layer-shell windows on phoc.
 QtObject {
@@ -160,7 +161,7 @@ QtObject {
         LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: -1
-        visible: !HwKeys.screenOn
+        visible: !Display.screenOn
 
         MouseArea {
             anchors.fill: parent
@@ -186,11 +187,17 @@ QtObject {
         }
     }
 
-    // Hardware keys: a short power press toggles the screen; volume steps show the bar (also while the
-    // screen is off, where the volume still changes but the screen stays dark).
+    // Policy: what the hardware keys mean. HardwareKeys only reports them, Display and Audio do the work.
+    // A short power press toggles the screen; a volume step changes the volume and, once the new level
+    // is read back, shows the bar (also while the screen is off, where the volume still changes but the
+    // screen stays dark).
     property Connections hwKeys: Connections {
-        target: HwKeys
-        function onPowerPressed() { HwKeys.toggleScreen() }
+        target: HardwareKeys
+        function onPowerPressed() { Display.toggleScreen() }
+        function onVolumeStep(direction) { Audio.stepVolume(direction) }
+    }
+    property Connections volumeEvents: Connections {
+        target: Audio
         function onVolumeUpdated() { volumeOsd.show() }
     }
 }
