@@ -2,6 +2,21 @@
 
 # revive: Linux for old Android phones
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/shrec/LinuxPhone?color=39ff88" alt="License: MIT"></a>
+  <a href="https://github.com/shrec/LinuxPhone/commits/main"><img src="https://img.shields.io/github/last-commit/shrec/LinuxPhone?color=39ff88" alt="Last commit"></a>
+  <a href="https://github.com/shrec/LinuxPhone/stargazers"><img src="https://img.shields.io/github/stars/shrec/LinuxPhone?style=flat&color=39ff88" alt="GitHub stars"></a>
+  <img src="https://img.shields.io/badge/kernel-mainline%207.2-0b120d" alt="Kernel: mainline Linux 7.2">
+  <img src="https://img.shields.io/badge/userland-Debian%20forky-A81D33?logo=debian&logoColor=white" alt="Userland: Debian forky">
+  <img src="https://img.shields.io/badge/arch-arm64-0b120d" alt="Architecture: arm64">
+  <img src="https://img.shields.io/badge/shell-Qt%206%20%2F%20QML-41CD52?logo=qt&logoColor=white" alt="Shell: Qt 6 / QML">
+  <img src="https://img.shields.io/badge/Wayland-phoc%20(wlroots)-FFBC00?logo=wayland&logoColor=black" alt="Wayland: phoc (wlroots)">
+  <img src="https://img.shields.io/badge/device-Xiaomi%20Mi%20A2-FF6900?logo=xiaomi&logoColor=white" alt="Device: Xiaomi Mi A2">
+  <img src="https://img.shields.io/badge/Google-none-0b120d" alt="No Google services">
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-39ff88" alt="PRs welcome"></a>
+  <a href="https://github.com/shrec/AIWorkHub"><img src="https://img.shields.io/badge/built%20with-AIWorkHub-7c3aed" alt="Built with AIWorkHub"></a>
+</p>
+
 *Your phone's second life.* **revive** is an open-source mobile Linux distribution that replaces
 Android on old smartphones. The phone boots a mainline Linux kernel and a plain Debian userland:
 no Android, no Google services, no Halium or libhybris, no accounts, no telemetry. Every Debian
@@ -13,10 +28,15 @@ phones first, then tablets, single-board computers and industrial devices
 ([docs/VISION.md](docs/VISION.md)).
 
 <p align="center">
-  <img src="docs/screenshots/2026-11-29-statusbar-cpu-ram-battery.png" width="180" alt="revive home screen with CPU, RAM and battery in the status bar">
-  <img src="docs/screenshots/2026-11-28-quick-settings-wifi.png" width="180" alt="revive quick settings: Wi-Fi, brightness, restart and power off">
-  <img src="docs/screenshots/2026-11-29-quick-settings-light-ka.png" width="180" alt="revive light theme in Georgian">
-  <img src="docs/screenshots/2026-11-28-terminal-stevia.png" width="180" alt="foot terminal with the on-screen keyboard">
+  <img src="docs/screenshots/2026-11-29-home.png" width="180" alt="revive home screen: clock, apps, dock, status bar with CPU, RAM, Wi-Fi and battery">
+  <img src="docs/screenshots/2026-11-29-quick-settings.png" width="180" alt="revive quick settings: Wi-Fi, brightness, theme, language, restart and power off">
+  <img src="docs/screenshots/2026-11-29-terminal-keyboard.png" width="180" alt="foot terminal with the on-screen keyboard">
+  <img src="docs/screenshots/2026-11-29-contacts.png" width="180" alt="GNOME Contacts running on revive">
+</p>
+<p align="center">
+  <img src="docs/screenshots/2026-11-29-home-light-ka.png" width="180" alt="revive light theme, home screen in Georgian">
+  <img src="docs/screenshots/2026-11-29-quick-settings-light-ka.png" width="180" alt="revive light theme, quick settings in Georgian">
+  <img src="docs/screenshots/2026-11-29-volume-bar.png" width="180" alt="volume bar shown by the hardware volume keys">
 </p>
 
 More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
