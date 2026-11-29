@@ -1,0 +1,4 @@
+# The qcom_smgr sensors appear only after qcom-firmware has booted the ADSP, by which time
+# iio-sensor-proxy has already started, found no sensors and exited. Start it again when the
+# accelerometer shows up.
+ACTION=="add", SUBSYSTEM=="iio", ATTR{name}=="qcom-smgr-accel", RUN+="/usr/bin/systemctl --no-block restart iio-sensor-proxy.service"
