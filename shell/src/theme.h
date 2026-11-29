@@ -9,13 +9,14 @@ struct ThemeData {
     QString id;    // file name without ".json" (set by the caller, not read from the JSON)
     QString name;  // display name
     QString background, panel, accent, text, dim;  // "#rrggbb" etc.
+    QString warn;  // warning colour (low battery); optional in the file, built-in "#ff5d5d"
     QString mono;  // font family
 };
 
 inline bool operator==(const ThemeData &a, const ThemeData &b)
 {
     return a.id == b.id && a.name == b.name && a.background == b.background && a.panel == b.panel
-           && a.accent == b.accent && a.text == b.text && a.dim == b.dim && a.mono == b.mono;
+           && a.accent == b.accent && a.text == b.text && a.dim == b.dim && a.warn == b.warn && a.mono == b.mono;
 }
 inline bool operator!=(const ThemeData &a, const ThemeData &b) { return !(a == b); }
 

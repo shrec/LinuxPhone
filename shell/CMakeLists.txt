@@ -4,13 +4,18 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick Test)
 qt_standard_project_setup(REQUIRES 6.5)
+# All QML modules (Revive.Shell, Revive.System) are built into one tree so they find each other.
+set(QT_QML_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml)
 
 # Pure logic, no GUI: unit-tested on its own.
 qt_add_library(revive_core STATIC src/desktopentry.cpp src/desktopentry.h src/status.cpp src/status.h
     src/wifi.cpp src/wifi.h src/backlight.cpp src/backlight.h src/volume.cpp src/volume.h
-    src/theme.cpp src/theme.h)
+    src/theme.cpp src/theme.h src/deviceprofile.cpp src/deviceprofile.h src/sysstats.cpp src/sysstats.h)
 target_include_directories(revive_core PUBLIC src)
 target_link_libraries(revive_core PUBLIC Qt6::Core)  # Core only: tests must run without a window system
+
+# Revive.System: the device API (QML module) and its backends. See docs/SYSTEM-API.md.
+add_subdirectory(system)
 
 enable_testing()
 qt_add_executable(tst_desktopentry tests/tst_desktopentry.cpp)
@@ -31,6 +36,12 @@ add_test(NAME volume COMMAND tst_volume)
 qt_add_executable(tst_theme tests/tst_theme.cpp)
 target_link_libraries(tst_theme PRIVATE revive_core Qt6::Test)
 add_test(NAME theme COMMAND tst_theme)
+qt_add_executable(tst_sysstats tests/tst_sysstats.cpp)
+target_link_libraries(tst_sysstats PRIVATE revive_system_core Qt6::Test)
+add_test(NAME sysstats COMMAND tst_sysstats)
+qt_add_executable(tst_deviceprofile tests/tst_deviceprofile.cpp)
+target_link_libraries(tst_deviceprofile PRIVATE revive_system_core Qt6::Test)
+add_test(NAME deviceprofile COMMAND tst_deviceprofile)
 
 if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS WaylandClient DBus LinguistTools)
@@ -52,6 +63,8 @@ qt6_generate_wayland_protocol_client_sources(revive-shell FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-foreign-toplevel-management-unstable-v1.xml)
 target_include_directories(revive-shell PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(revive-shell PRIVATE revive_core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::WaylandClient Qt6::DBus)
+# Revive.System: the static QML module and its plugin initialiser (registers the singletons).
+target_link_libraries(revive-shell PRIVATE revive_system revive_systemplugin)
 install(TARGETS revive-shell RUNTIME DESTINATION bin)
 install(FILES themes/revive-dark.json themes/revive-light.json DESTINATION share/revive/themes)
 endif()
@@ -60,7 +73,7 @@ if(WIN32)
   get_filename_component(_cxx_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
   # Some Windows machines carry other MinGW runtime DLLs in System32, which Windows loads before
   # PATH. Put the matching runtime and Qt DLLs next to the test exe, which is searched first.
-  foreach(_t tst_desktopentry tst_status tst_wifi tst_backlight tst_volume tst_theme)
+  foreach(_t tst_desktopentry tst_status tst_wifi tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile)
     add_custom_command(TARGET ${_t} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:Qt6::Core> $<TARGET_FILE:Qt6::Gui> $<TARGET_FILE:Qt6::Test>

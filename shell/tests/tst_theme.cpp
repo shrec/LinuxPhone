@@ -12,12 +12,13 @@ private slots:
         QCOMPARE(t.accent, QString("#39ff88"));
         QCOMPARE(t.text, QString("#c9e8d3"));
         QCOMPARE(t.dim, QString("#6f8f7a"));
+        QCOMPARE(t.warn, QString("#ff5d5d"));
         QCOMPARE(t.mono, QString("JetBrains Mono"));
     }
     void readsAValidTheme() {
         QString error = "stale";
         const ThemeData t = themeFromJson(
-            "{\"name\": \"Paper\", \"colors\": {\"background\": \"#ffffff\", \"panel\": \"#eeeeee\", \"accent\": \"#006600\", \"text\": \"#111111\", \"dim\": \"#777777\"}, \"font\": {\"mono\": \"DejaVu Sans Mono\"}}",
+            "{\"name\": \"Paper\", \"colors\": {\"background\": \"#ffffff\", \"panel\": \"#eeeeee\", \"accent\": \"#006600\", \"text\": \"#111111\", \"dim\": \"#777777\", \"warn\": \"#cc0000\"}, \"font\": {\"mono\": \"DejaVu Sans Mono\"}}",
             builtinTheme(), &error);
         QVERIFY(error.isEmpty());
         QCOMPARE(t.id, QString("revive-dark"));  // the id is the caller's business
@@ -27,6 +28,7 @@ private slots:
         QCOMPARE(t.accent, QString("#006600"));
         QCOMPARE(t.text, QString("#111111"));
         QCOMPARE(t.dim, QString("#777777"));
+        QCOMPARE(t.warn, QString("#cc0000"));
         QCOMPARE(t.mono, QString("DejaVu Sans Mono"));
     }
     void acceptsShortAndAlphaColours() {
@@ -51,6 +53,7 @@ private slots:
         QCOMPARE(t.text, fb.text);
         QCOMPARE(t.dim, fb.dim);
         QCOMPARE(t.mono, fb.mono);
+        QCOMPARE(t.warn, fb.warn);
     }
     void badColourKeepsTheFallbackForThatKeyOnly() {
         const ThemeData fb = builtinTheme();
@@ -95,6 +98,28 @@ private slots:
         const ThemeData t = themeFromJson("{}", builtinTheme(), &error);
         QVERIFY(error.isEmpty());
         QVERIFY(t == builtinTheme());
+    }
+    void warnIsOptionalAndDefaultsToRed() {
+        QString error;
+        const ThemeData t = themeFromJson("{\"colors\": {\"accent\": \"#00ff00\"}}", builtinTheme(), &error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(t.warn, QString("#ff5d5d"));
+        QCOMPARE(t.accent, QString("#00ff00"));
+    }
+    void warnIsReadAndValidated() {
+        const ThemeData good = themeFromJson("{\"colors\": {\"warn\": \"#C62828\"}}", builtinTheme());
+        QCOMPARE(good.warn, QString("#c62828"));
+        const ThemeData bad = themeFromJson("{\"colors\": {\"warn\": \"red\"}}", builtinTheme());
+        QCOMPARE(bad.warn, builtinTheme().warn);
+        const ThemeData notAString = themeFromJson("{\"colors\": {\"warn\": 7}}", builtinTheme());
+        QCOMPARE(notAString.warn, builtinTheme().warn);
+    }
+    void warnTakesPartInEquality() {
+        ThemeData a = builtinTheme();
+        ThemeData b = builtinTheme();
+        QVERIFY(a == b);
+        b.warn = "#123456";
+        QVERIFY(a != b);
     }
     void errorPointerIsOptional() {
         QVERIFY(themeFromJson("nope", builtinTheme()) == builtinTheme());

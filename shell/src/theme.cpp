@@ -15,6 +15,7 @@ ThemeData builtinTheme()
     t.accent = QStringLiteral("#39ff88");
     t.text = QStringLiteral("#c9e8d3");
     t.dim = QStringLiteral("#6f8f7a");
+    t.warn = QStringLiteral("#ff5d5d");
     t.mono = QStringLiteral("JetBrains Mono");
     return t;
 }
@@ -65,6 +66,7 @@ ThemeData themeFromJson(const QByteArray &json, const ThemeData &fallback, QStri
     readColor(colors, "accent", t.accent);
     readColor(colors, "text", t.text);
     readColor(colors, "dim", t.dim);
+    readColor(colors, "warn", t.warn);
 
     const QJsonValue mono = root.value(QLatin1String("font")).toObject().value(QLatin1String("mono"));
     if (mono.isString() && !mono.toString().trimmed().isEmpty())

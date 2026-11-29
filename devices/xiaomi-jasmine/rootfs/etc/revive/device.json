@@ -1,0 +1,6 @@
+{
+    "battery": {
+        "backend": "power_supply",
+        "name": "qcom-battery"
+    }
+}

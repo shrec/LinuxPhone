@@ -9,5 +9,6 @@ QtObject {
     readonly property color accent: ThemeModel.accent
     readonly property color text: ThemeModel.text
     readonly property color dim: ThemeModel.dim
+    readonly property color warn: ThemeModel.warn
     readonly property string mono: ThemeModel.mono
 }

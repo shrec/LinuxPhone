@@ -9,8 +9,6 @@
 #include <QDBusPendingReply>
 #include <QVariantMap>
 
-static const char kPowerSupplyRoot[] = "/sys/class/power_supply";
-static const int kBatteryIntervalMs = 30000;
 static const int kWifiIntervalMs = 10000;
 static const int kCallTimeoutMs = 5000;
 
@@ -19,24 +17,10 @@ static const char kStationIface[] = "net.connman.iwd.Station";
 static const char kNetworkIface[] = "net.connman.iwd.Network";
 
 StatusModel::StatusModel(QObject *parent) : QObject(parent) {
-    m_batteryTimer.setInterval(kBatteryIntervalMs);
-    connect(&m_batteryTimer, &QTimer::timeout, this, &StatusModel::pollBattery);
-    m_batteryTimer.start();
-    pollBattery();
-
     m_wifiTimer.setInterval(kWifiIntervalMs);
     connect(&m_wifiTimer, &QTimer::timeout, this, &StatusModel::pollWifi);
     m_wifiTimer.start();
     pollWifi();
-}
-
-void StatusModel::pollBattery() {
-    const Battery b = readBattery(kPowerSupplyRoot);
-    if (b.percent != m_percent || b.charging != m_charging) {
-        m_percent = b.percent;
-        m_charging = b.charging;
-        emit batteryChanged();
-    }
 }
 
 void StatusModel::setWifi(bool connected, const QString &name, int bars) {

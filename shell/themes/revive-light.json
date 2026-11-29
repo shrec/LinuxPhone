@@ -5,7 +5,8 @@
         "panel": "#e3ebe5",
         "accent": "#0a7a3c",
         "text": "#14231a",
-        "dim": "#566b5d"
+        "dim": "#566b5d",
+        "warn": "#c62828"
     },
     "font": {
         "mono": "JetBrains Mono"

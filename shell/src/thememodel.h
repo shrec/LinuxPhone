@@ -21,6 +21,7 @@ class ThemeModel : public QObject {
     Q_PROPERTY(QColor accent READ accent NOTIFY themeChanged)
     Q_PROPERTY(QColor text READ text NOTIFY themeChanged)
     Q_PROPERTY(QColor dim READ dim NOTIFY themeChanged)
+    Q_PROPERTY(QColor warn READ warn NOTIFY themeChanged)
     Q_PROPERTY(QString mono READ mono NOTIFY themeChanged)
     Q_PROPERTY(QStringList themes READ themes NOTIFY themesChanged)
     Q_PROPERTY(QString current READ current NOTIFY themeChanged)
@@ -33,6 +34,7 @@ public:
     QColor accent() const { return QColor::fromString(m_current.accent); }
     QColor text() const { return QColor::fromString(m_current.text); }
     QColor dim() const { return QColor::fromString(m_current.dim); }
+    QColor warn() const { return QColor::fromString(m_current.warn); }
     QString mono() const { return m_current.mono; }
     QStringList themes() const { return m_ids; }
     QString current() const { return m_current.id; }

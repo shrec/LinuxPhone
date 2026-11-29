@@ -1,5 +1,6 @@
 import QtQuick
 import Revive.Shell
+import Revive.System
 
 Rectangle {
     id: bar
@@ -29,9 +30,20 @@ Rectangle {
     }
 
     Text {
+        id: brand
         anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
         text: "revive"; color: Theme.accent
         font { family: Theme.mono; pixelSize: 13; bold: true }
+    }
+
+    // Compact load figures: "cpu 12%  ram 41%". "--" until the first CPU interval has been measured.
+    Text {
+        id: load
+        anchors { left: brand.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
+        text: qsTr("cpu") + " " + (SystemStats.cpuPercent >= 0 ? SystemStats.cpuPercent + "%" : "--")
+              + "  " + qsTr("ram") + " " + (SystemStats.memUsedPercent >= 0 ? SystemStats.memUsedPercent + "%" : "--")
+        color: Theme.dim
+        font { family: Theme.mono; pixelSize: 11 }
     }
 
     Row {
@@ -57,18 +69,54 @@ Rectangle {
             }
         }
 
-        // Battery: "87%", with a "+" in front while charging.
+        // Battery: an outline whose fill follows the percent (warning colour below 15%), a "+" while the
+        // charger is connected, then the number. All values come from Revive.System.
         Row {
-            visible: StatusModel.batteryPercent >= 0
+            id: battery
+            visible: Battery.available
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 2
+            spacing: 4
+            readonly property bool low: Battery.percent < 15
+            readonly property color tone: low ? Theme.warn : Theme.text
+
             Text {
-                visible: StatusModel.charging
+                visible: Battery.charging
+                anchors.verticalCenter: parent.verticalCenter
                 text: "+"; color: Theme.accent
                 font { family: Theme.mono; pixelSize: 11; bold: true }
             }
+            Item {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 24
+                height: 12
+                Rectangle {
+                    id: body
+                    width: 21
+                    height: 12
+                    radius: 2
+                    color: "transparent"
+                    border.width: 1
+                    border.color: battery.tone
+                    Rectangle {
+                        x: 2
+                        y: 2
+                        height: parent.height - 4
+                        width: Math.round((parent.width - 4) * Math.max(0, Math.min(100, Battery.percent)) / 100)
+                        radius: 1
+                        color: battery.tone
+                    }
+                }
+                Rectangle {
+                    x: 21
+                    y: 4
+                    width: 2
+                    height: 4
+                    color: battery.tone
+                }
+            }
             Text {
-                text: StatusModel.batteryPercent + "%"; color: Theme.text
+                anchors.verticalCenter: parent.verticalCenter
+                text: Battery.percent + "%"; color: battery.tone
                 font { family: Theme.mono; pixelSize: 13 }
             }
         }

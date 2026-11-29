@@ -1,0 +1,44 @@
+#pragma once
+#include <memory>
+#include <QString>
+#include "backend.h"
+#include "deviceprofile.h"
+
+// Generic Linux backends and the factories that pick one from the device profile.
+
+// sysfs power_supply tree: the supply called `name`, else the first of type Battery.
+class PowerSupplyBatteryBackend : public BatteryBackend {
+public:
+    explicit PowerSupplyBatteryBackend(const QString &root, const QString &name = QString());
+    QString id() const override { return QStringLiteral("power_supply"); }
+    Battery read() override;
+    bool chargerOnline() override;
+
+private:
+    QString m_root;
+    QString m_name;
+};
+
+// /proc/stat and /proc/meminfo under `procRoot`.
+class ProcSystemStatsBackend : public SystemStatsBackend {
+public:
+    explicit ProcSystemStatsBackend(const QString &procRoot);
+    QString id() const override { return QStringLiteral("proc"); }
+    CpuTimes readCpuTimes() override;
+    MemInfo readMemInfo() override;
+
+private:
+    QString m_root;
+};
+
+// profile.batteryBackend: "" or "power_supply". An unknown id logs a warning and falls back to it.
+std::unique_ptr<BatteryBackend> createBatteryBackend(const DeviceProfile &profile,
+                                                     const QString &powerSupplyRoot = QStringLiteral("/sys/class/power_supply"));
+
+// profile.statsBackend: "" or "proc". An unknown id logs a warning and falls back to it.
+std::unique_ptr<SystemStatsBackend> createSystemStatsBackend(const DeviceProfile &profile,
+                                                             const QString &procRoot = QStringLiteral("/proc"));
+
+// The device profile of this machine (deviceProfilePath()); a broken file logs a warning and gives an
+// empty profile, i.e. everything auto-detected.
+DeviceProfile systemDeviceProfile();

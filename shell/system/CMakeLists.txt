@@ -1,0 +1,18 @@
+# Revive.System: one device API for the shell and any QML app. See docs/SYSTEM-API.md.
+#
+# revive_system_core: abstract backends, the generic Linux backends and the profile-driven factories.
+# Qt6::Core only, so the unit tests (tst_deviceprofile) run headless on every host.
+qt_add_library(revive_system_core STATIC backend.h backends.h backends.cpp)
+target_include_directories(revive_system_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(revive_system_core PUBLIC revive_core)
+
+# revive_system: the QML module Revive.System (singleton front classes). STATIC for now, linked into
+# revive-shell; drop STATIC to ship it as a plugin that other QML apps import.
+if(UNIX AND NOT APPLE)
+qt_add_qml_module(revive_system
+    URI Revive.System
+    VERSION 1.0
+    STATIC
+    SOURCES batteryservice.h batteryservice.cpp systemstatsservice.h systemstatsservice.cpp)
+target_link_libraries(revive_system PUBLIC revive_system_core Qt6::Qml)
+endif()
