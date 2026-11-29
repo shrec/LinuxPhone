@@ -1,0 +1,18 @@
+#!/bin/sh
+# The WCN3990 Bluetooth controller boots with no usable address, so the kernel leaves hci0 unconfigured
+# and bluetoothd cannot power it on. Give it a stable, locally administered address derived from the
+# phone's serial number (02:xx:xx:xx:xx:xx), once hci0 has finished loading its firmware.
+serial=$(sed -n 's/.*androidboot.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+[ -n "$serial" ] || serial=$(cat /etc/machine-id)
+addr=$(printf '%s' "bt:$serial" | sha256sum | sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4:\5/' | tr a-f A-F)
+
+# hci0 appears once qcom-firmware has linked the Bluetooth firmware and the UART setup is done (~10 s).
+for i in $(seq 60); do
+  if [ -e /sys/class/bluetooth/hci0 ] && btmgmt --index 0 public-addr "$addr" 2>/dev/null | grep -q complete; then
+    echo "hci0 address $addr"
+    exit 0
+  fi
+  sleep 1
+done
+echo "hci0 did not accept an address within 60 s"
+exit 1

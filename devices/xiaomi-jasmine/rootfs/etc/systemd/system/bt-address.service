@@ -1,0 +1,12 @@
+[Unit]
+Description=Give the Bluetooth controller its address (WCN3990 boots without one)
+After=qcom-firmware.service
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bt-address
+
+[Install]
+WantedBy=bluetooth.service
