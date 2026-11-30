@@ -142,7 +142,7 @@ Item {
             Item {
                 id: content
                 width: body.width
-                height: tilesBox.height + brightnessRow.height + chipRow.height + scanRow.height + info.height
+                height: tilesBox.height + brightnessRow.height + volumeRow.height + chipRow.height + scanRow.height + info.height
                         + list.height + powerBox.height
 
         // Quick tiles. Only Wi-Fi for now; more tiles (brightness, Bluetooth, rotation) go next to it.
@@ -293,10 +293,72 @@ Item {
             }
         }
 
+        // Volume slider under the brightness one, same look and handling. It binds to Audio.volume, so
+        // hardware volume keys move it live; dragging sets the level.
+        Item {
+            id: volumeRow
+            anchors { top: brightnessRow.bottom; left: parent.left; right: parent.right }
+            height: 48
+
+            Text {
+                id: speaker
+                anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
+                text: "<)"; color: Theme.accent
+                font { family: Theme.mono; pixelSize: 24; bold: true }
+            }
+
+            Text {
+                id: volumeLabel
+                anchors { left: speaker.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                width: 44
+                text: volumeSlider.level + "%"
+                color: Theme.text
+                font { family: Theme.mono; pixelSize: 12 }
+            }
+
+            Item {
+                id: volumeSlider
+                anchors { left: volumeLabel.right; leftMargin: 16; right: parent.right; rightMargin: 24; top: parent.top; bottom: parent.bottom }
+                readonly property int level: Math.max(0, Math.min(100, Audio.volume))
+                readonly property real fraction: level / 100
+
+                Rectangle {
+                    id: volumeTrack
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                    height: 4; radius: 2
+                    color: Theme.dim
+                }
+                Rectangle {
+                    anchors { left: volumeTrack.left; verticalCenter: volumeTrack.verticalCenter }
+                    width: volumeTrack.width * volumeSlider.fraction
+                    height: 4; radius: 2
+                    color: Theme.accent
+                }
+                Rectangle {
+                    width: 22; height: 22; radius: 11
+                    x: volumeTrack.width * volumeSlider.fraction - width / 2
+                    anchors.verticalCenter: volumeTrack.verticalCenter
+                    color: Theme.accent
+                    border { width: 2; color: Theme.panel }
+                }
+
+                MouseArea {
+                    anchors { fill: parent; leftMargin: -12; rightMargin: -12 }
+                    preventStealing: true
+                    function apply(mouseX) {
+                        const x = mouseX - 12
+                        Audio.setVolume(Math.round(Math.max(0, Math.min(1, x / volumeTrack.width)) * 100))
+                    }
+                    onPressed: (mouse) => apply(mouse.x)
+                    onPositionChanged: (mouse) => { if (pressed) apply(mouse.x) }
+                }
+            }
+        }
+
         // Theme and language chips (each cycles to the next entry on tap) and the rotation lock chip.
         Item {
             id: chipRow
-            anchors { top: brightnessRow.bottom; left: parent.left; right: parent.right }
+            anchors { top: volumeRow.bottom; left: parent.left; right: parent.right }
             height: 44
 
             Row {
