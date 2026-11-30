@@ -50,7 +50,7 @@ More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
 | Shell | phoc (wlroots) + revive-shell (Qt 6 / QML): home screen, launcher, dock, status bar with CPU/RAM/battery, pull-down quick settings, swipe-up home gesture, auto-rotation |
 | Input | on-screen keyboard (phosh-osk-stevia), power key screen on/off, volume keys |
 | Network | Wi-Fi (iwd) with scan and connect in the shade, USB network + SSH to a PC |
-| Audio | speaker (TAS2557), earpiece/headphone paths, microphones, PipeWire |
+| Audio | speaker (TAS2557, clean at full volume since patch 0007), earpiece/headphone paths, microphones, PipeWire (16-bit PCM: the ADSP mishandles 24-bit) |
 | Apps | any Debian app; Firefox (mobile layout), GNOME Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, foot preinstalled |
 | Themes and languages | JSON theme files (dark, light) and Qt translations (English, Georgian), switched live |
 | Modem | SIM (dual-SIM, first card used), registers on LTE; outgoing and incoming calls connect, but call audio is missing (needs q6voice); mobile data not working yet (IPA v2.6L data path) |

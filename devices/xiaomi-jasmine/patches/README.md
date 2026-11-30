@@ -31,3 +31,30 @@
 - **Measured** on the Mi A2 on 2026-11-28: `systemctl stop rmtfs` stops the modem in 1 s
   (was: never), the modem and Wi-Fi come back on `systemctl start rmtfs`, and
   `systemctl reboot --reboot-argument=bootloader` lands in fastboot (systemd shutdown 2.6 s).
+
+## 0004-tas2557-program-and-asi16-parameters.patch
+
+- **Source:** ours. Bring-up knobs for the TAS2557 speaker amp: `program` (firmware program at the
+  next power-up) and `asi16` (16-bit ASI word), both module parameters writable at runtime.
+- **Result:** neither changed the sound. The speaker problems were 0007 and the 16-bit PCM rule
+  (`rootfs/usr/share/wireplumber/wireplumber.conf.d/51-jasmine-speaker-s16.conf`).
+
+## 0007-tas2557-asi-offset-0-in-i2s.patch
+
+- **Source:** ours.
+- **Fixes:** music crackled on the speaker at every volume, while quiet test tones sounded clean.
+  The driver set an ASI data offset of 1 BCLK on top of I2S, which already delays the data by one,
+  so the amp read every sample a bit late: `x<<1` with the sign bit lost, and everything above
+  half scale wrapped around.
+- **Change:** offset 0 for channel 0 (and one less for channel 1).
+- **Measured** on the Mi A2 on 2026-11-30 with the phone's own mic (S16 capture, 8192-point FFT,
+  share of the tone in the recording) for a 440 Hz tone through the speaker:
+
+  | ASI offset | 0.4 of full scale | 0.9 of full scale |
+  |---|---|---|
+  | 1 (before) | 8% (spurs around 6.4 kHz) | 0% |
+  | 0 (after) | 89% | 100% |
+
+  The ASI word length (32/16 bit) and the WCLK divider (64/32) made no difference. As a reference,
+  the earpiece (PM660L codec) played the same tone cleanly into the same mic. The owner confirmed
+  by ear that music and YouTube now sound right.
