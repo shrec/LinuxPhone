@@ -27,7 +27,7 @@ echo "== kernel $KERNEL_TAG"
 # The tree under /work is cached between builds: restore it to the tag, then apply the device's
 # kernel patches (devices/<name>/patches/*.patch) in name order. A patch that fails stops the build.
 git -C "$K" reset -q --hard "$KERNEL_TAG"
-git -C "$K" clean -qfd -- arch/arm64/boot/dts drivers include Documentation
+git -C "$K" clean -qfd -- arch/arm64/boot/dts drivers include sound Documentation
 for p in "$D"/patches/*.patch; do
   [ -e "$p" ] || continue
   git -C "$K" apply --whitespace=nowarn "$p"
@@ -50,7 +50,7 @@ echo "== rootfs (Debian forky arm64)"
 R=$W/rootfs; rm -rf "$R"
 # Files: the OS-wide overlay, then the device's own (devices/<name>/rootfs) on top.
 mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free-firmware \
-  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,gnome-calls,chatty,gnome-contacts,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,firefox-esr,firefox-esr-mobile-config,gnome-calculator,gnome-clocks,gnome-text-editor,loupe,portfolio-filemanager,wlr-randr${PACKAGES:+,$PACKAGES} \
+  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,gnome-calls,chatty,gnome-contacts,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,callaudiod,firefox-esr,firefox-esr-mobile-config,gnome-calculator,gnome-clocks,gnome-text-editor,loupe,portfolio-filemanager,wlr-randr${PACKAGES:+,$PACKAGES} \
   --customize-hook="for o in $SRC/rootfs $D/rootfs; do [ ! -d \$o ] || cp -r --no-preserve=mode,ownership \$o/. \"\$1\"/; done; chmod 755 \"\$1\"/usr/local/*bin/*" \
   --customize-hook='printf "revive (built %s) \\\\l\\n\\n" "$(date -u "+%F %H:%M UTC")" > "$1/etc/issue"' \
   --customize-hook="chroot \"\$1\" sh -ec '
@@ -92,7 +92,7 @@ fi
 cp /etc/resolv.conf "$B/etc/resolv.conf"
 mount -t proc proc "$B/proc"; trap 'umount "$B/proc" 2>/dev/null || true' EXIT
 chroot "$B" sh -ec 'apt-get -q update && apt-get -qy dist-upgrade >/dev/null
-  apt-get -qy install libudev-dev libqrtr-dev qt6-l10n-tools qt6-tools-dev >/dev/null'  # same Qt as the rootfs; the install also covers cached chroots
+  apt-get -qy install libudev-dev libqrtr-dev qt6-l10n-tools qt6-tools-dev libtinyalsa-dev libdbus-1-dev >/dev/null'  # same Qt as the rootfs; the install also covers cached chroots
 rm -rf "$B/src" "$B/out"; cp -r "$SRC/shell" "$B/src"
 chroot "$B" sh -ec 'cmake -S /src -B /src/build -DCMAKE_BUILD_TYPE=Release >/dev/null
   cmake --build /src/build -j"$(nproc)"
@@ -107,9 +107,19 @@ if [ -n "${DIAG_ROUTER_REF:-}" ]; then
   rm -rf "$B/diag-src"; cp -r "$DG" "$B/diag-src"
   chroot "$B" sh -ec 'make -C /diag-src diag-router HAVE_LIBUDEV=1 HAVE_LIBQRTR=1 -j"$(nproc)"'
 fi
+# q6voiced starts the ADSP voice stream while a call is up (call audio through q6voice, see device.conf).
+if [ -n "${Q6VOICED_REF:-}" ]; then
+  QV=/work/q6voiced
+  [ -d "$QV/.git" ] || git clone https://gitlab.com/postmarketOS/q6voiced.git "$QV"
+  git -C "$QV" cat-file -e "$Q6VOICED_REF^{commit}" 2>/dev/null || git -C "$QV" fetch origin
+  git -C "$QV" checkout -q "$Q6VOICED_REF"
+  rm -rf "$B/q6voiced-src"; cp -r "$QV" "$B/q6voiced-src"
+  chroot "$B" sh -ec 'cc -O2 -o /q6voiced-src/q6voiced /q6voiced-src/q6voiced.c $(pkg-config --cflags --libs dbus-1) -ltinyalsa'
+fi
 umount "$B/proc"; trap - EXIT
 cp -a "$B/out/." "$R/"
 [ -z "${DIAG_ROUTER_REF:-}" ] || install -D -m 755 "$B/diag-src/diag-router" "$R/usr/bin/diag-router"
+[ -z "${Q6VOICED_REF:-}" ] || install -D -m 755 "$B/q6voiced-src/q6voiced" "$R/usr/bin/q6voiced"
 
 echo "== initramfs"
 # Mounts the rootfs by filesystem label, ignoring the root= the Android bootloader appends.
