@@ -19,6 +19,15 @@ QtObject {
     // take it), so its on-screen keyboard would stay up over the launcher. Hide it; it comes back on
     // the next text-input focus.
     onHomeChanged: if (home) { Osk.hide(); dashboardOpen = false }
+    // Locked = the lock screen (LockScreen.qml) covers everything below the status bar. The phone boots
+    // locked and locks whenever the screen turns off; a swipe up unlocks (no PIN yet).
+    property bool locked: true
+    // The keyboard may still be up in the app behind the lock screen: hide it when locking. It comes back
+    // on the next text-input focus.
+    property Connections lockOnScreenOff: Connections {
+        target: Display
+        function onScreenOnChanged() { if (!Display.screenOn) { Osk.hide(); root.locked = true } }
+    }
     // Quick settings shade: progress 0 (hidden) .. 1 (open). It follows the finger while dragged and
     // settles with an animation on release.
     property real shade: 0
@@ -174,11 +183,13 @@ QtObject {
     }
 
     // The last app window closed: nothing left to show but the launcher.
-    // A new window appeared (incoming call, app started over SSH): leave home so it isn't hidden.
+    // A new window appeared (incoming call, app started over SSH): leave home so it isn't hidden, and
+    // unlock so a call can be answered.
+    // ponytail: with a PIN this must become "show the call above the lock screen", not an unlock.
     property Connections toplevels: Connections {
         target: ToplevelModel
         function onRowsRemoved() { if (ToplevelModel.rowCount() === 0) root.home = true }
-        function onRowsInserted() { root.dashboardOpen = false; root.home = false }
+        function onRowsInserted() { root.dashboardOpen = false; root.home = false; root.locked = false }
     }
 
     // Screen off: a black full-screen overlay that only swallows touches, so taps on a dark screen
@@ -194,6 +205,30 @@ QtObject {
         MouseArea {
             anchors.fill: parent
             // Accepts and drops every touch; only the power key wakes the screen.
+        }
+    }
+
+    // Lock screen: a full-screen overlay below the status bar (margin 28, so the bar stays visible and the
+    // quick settings shade can still be pulled down over it), mapped while locked. It must cover the apps,
+    // the launcher, the dashboard and the home strip; overlay surfaces stack in map order and phoc ignores
+    // layer changes on a mapped surface, so it is mapped after the home strip: it remaps on each lock.
+    // While the screen is off the page takes no touches (enabled), so screenOffWindow keeps swallowing every
+    // touch on a dark screen whatever the map order. Never takes the keyboard.
+    property Window lockWindow: Window {
+        color: Theme.background
+        LayerShell.Window.layer: LayerShell.Window.LayerOverlay
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
+        LayerShell.Window.exclusionZone: -1
+        LayerShell.Window.margins.top: 28  // the status bar stays visible
+        visible: root.locked
+        onVisibleChanged: if (visible) lockScreen.reset()  // a fresh page on every lock
+
+        LockScreen {
+            id: lockScreen
+            anchors.fill: parent
+            enabled: Display.screenOn
+            onUnlockRequested: root.locked = false
         }
     }
 

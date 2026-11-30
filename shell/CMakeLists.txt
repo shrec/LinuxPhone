@@ -65,7 +65,7 @@ set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(revive-shell
     URI Revive.Shell
     VERSION 1.0
-    QML_FILES qml/Main.qml qml/Theme.qml qml/StatusBar.qml qml/QuickSettings.qml qml/WifiIcon.qml qml/CellularIcon.qml qml/Launcher.qml qml/Dock.qml qml/LineIcon.qml qml/HomeClock.qml qml/VolumeOsd.qml qml/Dashboard.qml)
+    QML_FILES qml/Main.qml qml/Theme.qml qml/StatusBar.qml qml/QuickSettings.qml qml/WifiIcon.qml qml/CellularIcon.qml qml/Launcher.qml qml/Dock.qml qml/LineIcon.qml qml/HomeClock.qml qml/VolumeOsd.qml qml/Dashboard.qml qml/LockScreen.qml)
 # Translations: the .qm files are embedded under :/i18n (LanguageModel lists them).
 qt_add_translations(revive-shell TS_FILES i18n/revive-shell_ka.ts)
 # zwlr_foreign_toplevel_management_v1 client code, generated at build time.

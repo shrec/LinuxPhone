@@ -422,6 +422,17 @@
     </message>
 </context>
 <context>
+    <name>LockScreen</name>
+    <message>
+        <source>charging</source>
+        <translation>იტენება</translation>
+    </message>
+    <message>
+        <source>Swipe up to unlock</source>
+        <translation>გადაფურცლეთ ზემოთ განსაბლოკად</translation>
+    </message>
+</context>
+<context>
     <name>VolumeOsd</name>
     <message>
         <source>vol</source>
