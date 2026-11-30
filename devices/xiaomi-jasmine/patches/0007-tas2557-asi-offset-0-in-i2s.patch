@@ -1,0 +1,42 @@
+From: revive
+Subject: [PATCH] ASoC: tas2557: no extra data offset in I2S mode
+
+The ASI runs in I2S format, which already delays the data one BCLK
+after the WCLK edge. The driver added an offset of 1 on top, so the amp
+read every sample one bit late: x<<1 with the sign bit lost. Anything
+above half scale wrapped around, and music crackled at every volume.
+
+Measured on the Mi A2 (Primary MI2S, 16-bit, 48 kHz), mic share of a
+440 Hz tone in the speaker output: offset 1: 8% at 0.4 FS, 0% at 0.9 FS
+(spurs around 6.4 kHz); offset 0: 89% and 100%. The ASI word length and
+WCLK divider made no difference.
+---
+diff --git a/sound/soc/codecs/tas2557.c b/sound/soc/codecs/tas2557.c
+--- a/sound/soc/codecs/tas2557.c
++++ b/sound/soc/codecs/tas2557.c
+@@ -1781,12 +1781,13 @@
+ 	 * what the DSP firmware expects; it does not depend on the stream
+ 	 * format, so no WORDLENGTH bits are written here.  Only the
+ 	 * channel data-slot offset (in BCLK cycles) depends on the
+-	 * stream: channel 0 sits at offset 1 (the validated hardware
+-	 * configuration); later channels follow, width*2 apart.
++	 * stream: channel 0 sits at offset 0 (I2S already delays the data
++	 * one BCLK; an extra 1 reads every sample a bit late and wraps
++	 * anything above half scale); later channels follow, width*2 apart.
+ 	 */
+ 	width = tas2557->tdm_slot_width > 0 ? tas2557->tdm_slot_width :
+ 					      params_physical_width(params);
+-	offset = (tas2557->channel == 0) ? 1 : 1 + width * 2;
++	offset = (tas2557->channel == 0) ? 0 : width * 2;
+ 	tas2557->asi_offset = offset;
+ 
+ 	/* Playback runs over ASI2; ASI1 is programmed too (per TI driver) */
+@@ -2403,7 +2404,7 @@
+ 	 * set_tdm_slot() call arrives; 32 is the fixed ASI word length
+ 	 * used by tas2557_startup_data.
+ 	 */
+-	tas2557->asi_offset = (tas2557->channel == 0) ? 1 : 1 + 32 * 2;
++	tas2557->asi_offset = (tas2557->channel == 0) ? 0 : 32 * 2;
+ 
+ 	ret = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(tas2557_supplies),
+ 					     tas2557_supplies);
