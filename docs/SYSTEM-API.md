@@ -123,7 +123,9 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `volumeStep(int direction)` | signal: +1 volume up, -1 volume down; repeats while the key is held |
 | `Audio` | `volume` | output volume 0-100 (`volumeChanged`) |
 | | `stepVolume(int direction)` | one step (5%, capped at 100%) up for `direction > 0`, down for `< 0` |
-| | `volumeUpdated()` | signal: a step's new level was read back (not emitted for the initial read) |
+| | `setVolume(int percent)` | sets the system volume (`wpctl set-volume @DEFAULT_AUDIO_SINK@ <p>%`), clamped to 0-100. One backend job runs at a time and the latest requested level wins, so a slider drag does not flood `wpctl`. `volume` follows the re-read, not the call. An absolute set replaces steps still pending; steps made after it apply on top of it. Never emits `volumeUpdated` (no on-screen bar for a drag) |
+| | `volumeUpdated()` | signal: a step's new level was read back (not emitted for the initial read, nor after `setVolume`) |
+| | initial read | when the first read fails or finds no level (e.g. PipeWire not up yet) it is retried every 2 s, at most 10 times, until a level arrives |
 | `Wifi` | `available` | a Wi-Fi device exists (also while it is switched off) |
 | | `powered`, `scanning` | the radio is on / a scan runs |
 | | `connected` | associated with a network (what the status bar icon shows) |

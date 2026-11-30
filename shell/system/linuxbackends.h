@@ -101,6 +101,7 @@ public:
     QString id() const override { return QStringLiteral("wpctl"); }
     void readVolume(std::function<void(bool ok, int percent)> done) override;
     void changeVolume(int deltaPercent, std::function<void(bool ok)> done) override;
+    void setVolume(int percent, std::function<void(bool ok)> done) override;
 };
 
 // Factories. An unknown backend id in the profile logs a warning and falls back to the default.

@@ -129,6 +129,8 @@ public:
     virtual void readVolume(std::function<void(bool ok, int percent)> done) = 0;
     // Changes the volume by `deltaPercent` (negative lowers it), capped at 100%.
     virtual void changeVolume(int deltaPercent, std::function<void(bool ok)> done) = 0;
+    // Sets the volume to `percent` (clamped to 0-100).
+    virtual void setVolume(int percent, std::function<void(bool ok)> done) = 0;
 };
 
 // Wi-Fi: everything the front class needs after one look at the device.

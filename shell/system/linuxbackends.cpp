@@ -401,6 +401,25 @@ void WpctlAudioBackend::changeVolume(int deltaPercent, std::function<void(bool o
                 QStringLiteral("@DEFAULT_AUDIO_SINK@"), delta});
 }
 
+void WpctlAudioBackend::setVolume(int percent, std::function<void(bool ok)> done)
+{
+    const QString level = QString::number(qBound(0, percent, 100)) + QStringLiteral("%");
+    auto *set = new QProcess(this);
+    connect(set, &QProcess::finished, this, [set, done]() {
+        set->deleteLater();
+        done(true);
+    });
+    connect(set, &QProcess::errorOccurred, this, [set, done](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        qWarning() << "audio: wpctl set-volume failed to start";
+        set->deleteLater();
+        done(false);
+    });
+    set->start(QStringLiteral("wpctl"),
+               {QStringLiteral("set-volume"), QStringLiteral("@DEFAULT_AUDIO_SINK@"), level});
+}
+
 // ---- Factories --------------------------------------------------------------------------------------
 
 std::unique_ptr<DisplayBackend> createDisplayBackend(const DeviceProfile &profile, const QString &backlightRoot)
