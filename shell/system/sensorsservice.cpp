@@ -7,6 +7,8 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDebug>
+#include <QMetaObject>
+#include <QThread>
 
 static const int kPollIntervalMs = 200;  // ~5 Hz
 static const int kCallTimeoutMs = 5000;
@@ -57,15 +59,74 @@ static QVariantMap channelMap(const QString &label, const QString &unit, double 
     return m;
 }
 
-SensorsService::SensorsService(QObject *parent) : QAbstractListModel(parent)
+// ---- IioPollWorker: runs in the worker thread ----
+
+IioPollWorker::IioPollWorker(QObject *parent) : QObject(parent)
 {
-    m_timer.setInterval(kPollIntervalMs);
-    connect(&m_timer, &QTimer::timeout, this, &SensorsService::tick);
+    // Created here, started in begin(): both then run in the thread the worker was moved to.
+    m_timer = new QTimer(this);
+    m_timer->setInterval(kPollIntervalMs);
+    connect(m_timer, &QTimer::timeout, this, &IioPollWorker::poll);
 }
+
+IioPollWorker::~IioPollWorker() = default;  // the readers close their devices
+
+void IioPollWorker::begin(quint64 generation)
+{
+    rescan(generation);
+    m_timer->start();
+}
+
+void IioPollWorker::rescan(quint64 generation)
+{
+    m_generation = generation;
+    QList<IioDeviceInfo> devices = scanIioDevices();
+    std::stable_sort(devices.begin(), devices.end(), [](const IioDeviceInfo &a, const IioDeviceInfo &b) {
+        const int ra = kindRank(a.kind);
+        const int rb = kindRank(b.kind);
+        return ra != rb ? ra < rb : a.name < b.name;
+    });
+
+    m_readers.clear();  // closes the old readers before the new ones open the same nodes
+    QList<IioReading> readings;
+    for (const IioDeviceInfo &d : std::as_const(devices)) {
+        auto reader = std::make_unique<IioDeviceReader>(d);
+        reader->start();
+        readings.append(IioReading{reader->state(), reader->values()});
+        m_readers.push_back(std::move(reader));
+    }
+    emit scanned(generation, devices, readings);
+    poll();
+}
+
+void IioPollWorker::poll()
+{
+    if (m_readers.empty())
+        return;
+    QList<IioReading> readings;
+    readings.reserve(qsizetype(m_readers.size()));
+    for (const std::unique_ptr<IioDeviceReader> &r : m_readers) {
+        r->poll();
+        readings.append(IioReading{r->state(), r->values()});
+    }
+    emit polled(m_generation, readings);
+}
+
+void IioPollWorker::shutdown()
+{
+    m_timer->stop();
+    m_readers.clear();  // buffers off, nodes closed: the sensors sleep again
+    thread()->quit();
+}
+
+// ---- SensorsService: GUI thread ----
+
+SensorsService::SensorsService(QObject *parent) : QAbstractListModel(parent) {}
 
 SensorsService::~SensorsService()
 {
     setActive(false);
+    retireThread();  // joins: the worker has closed the devices when this returns
     if (QDBusConnection(QString::fromLatin1(kProxyConnection)).isConnected())
         QDBusConnection::disconnectFromBus(QString::fromLatin1(kProxyConnection));
 }
@@ -76,14 +137,12 @@ void SensorsService::setActive(bool active)
         return;
     m_active = active;
     if (active) {
-        rescan();
-        m_timer.start();
-        tick();
+        ++m_generation;
+        startWorker();
+        QMetaObject::invokeMethod(m_worker, [w = m_worker, gen = m_generation] { w->begin(gen); }, Qt::QueuedConnection);
     } else {
-        m_timer.stop();
+        stopWorker();
         releaseClaims();
-        for (Entry &e : m_entries)
-            e.reader->stop();  // buffers off, nodes closed: the sensors sleep again
         m_proxy = ProxyState();
         m_proxyPending = false;
     }
@@ -92,10 +151,10 @@ void SensorsService::setActive(bool active)
 
 void SensorsService::refresh()
 {
-    if (!m_active)
+    if (!m_active || !m_worker)
         return;
-    rescan();
-    tick();
+    ++m_generation;
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, gen = m_generation] { w->rescan(gen); }, Qt::QueuedConnection);
 }
 
 int SensorsService::workingCount() const
@@ -128,9 +187,9 @@ QVariant SensorsService::data(const QModelIndex &index, int role) const
     const Entry &e = m_entries[size_t(index.row())];
     switch (role) {
     case NameRole:
-        return e.reader->info().name;
+        return e.info.name;
     case KindRole:
-        return e.reader->info().kind;
+        return e.info.kind;
     case StateRole:
         return e.shown.state;
     case SourceRole:
@@ -148,22 +207,54 @@ QHash<int, QByteArray> SensorsService::roleNames() const
     return {{NameRole, "name"}, {KindRole, "kind"}, {StateRole, "deviceState"}, {SourceRole, "source"}, {ChannelsRole, "channels"}};
 }
 
-// Lists the devices again and opens them: the ones that need it are set up here, the rest is read on tick().
-void SensorsService::rescan()
+void SensorsService::startWorker()
 {
-    QList<IioDeviceInfo> devices = scanIioDevices();
-    std::stable_sort(devices.begin(), devices.end(), [](const IioDeviceInfo &a, const IioDeviceInfo &b) {
-        const int ra = kindRank(a.kind);
-        const int rb = kindRank(b.kind);
-        return ra != rb ? ra < rb : a.name < b.name;
-    });
+    retireThread();
+    m_thread = new QThread(this);
+    m_thread->setObjectName(QStringLiteral("revive-sensors-iio"));
+    m_worker = new IioPollWorker;  // no parent: it moves to the thread and is deleted there
+    m_worker->moveToThread(m_thread);
+    connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    connect(m_worker, &IioPollWorker::scanned, this, &SensorsService::onScanned, Qt::QueuedConnection);
+    connect(m_worker, &IioPollWorker::polled, this, &SensorsService::onPolled, Qt::QueuedConnection);
+    m_thread->start();
+}
 
+void SensorsService::stopWorker()
+{
+    ++m_generation;  // whatever the worker still has in flight is dropped on arrival
+    if (!m_worker)
+        return;
+    // The worker closes the devices in its own thread, then ends the thread; the GUI thread does not wait
+    // (the join happens in retireThread(), on the next activation or in the destructor).
+    QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->shutdown(); }, Qt::QueuedConnection);
+    m_worker = nullptr;
+}
+
+void SensorsService::retireThread()
+{
+    if (!m_thread)
+        return;
+    m_thread->quit();
+    m_thread->wait();
+    delete m_thread;
+    m_thread = nullptr;
+}
+
+// The devices were listed and opened in the worker thread: the model is rebuilt from what it found.
+void SensorsService::onScanned(quint64 generation, const QList<IioDeviceInfo> &devices, const QList<IioReading> &readings)
+{
+    if (!m_active || generation != m_generation)
+        return;
     beginResetModel();
-    m_entries.clear();  // closes the readers
-    for (const IioDeviceInfo &d : std::as_const(devices)) {
+    m_entries.clear();
+    for (int i = 0; i < devices.size(); ++i) {
         Entry e;
-        e.reader = std::make_unique<IioDeviceReader>(d);
-        e.reader->start();
+        e.info = devices.at(i);
+        if (i < readings.size()) {
+            e.state = readings.at(i).state;
+            e.values = readings.at(i).values;
+        }
         e.shown = shownFor(e);
         m_entries.push_back(std::move(e));
     }
@@ -172,14 +263,25 @@ void SensorsService::rescan()
     emit changed();
 }
 
-void SensorsService::tick()
+void SensorsService::onPolled(quint64 generation, const QList<IioReading> &readings)
+{
+    if (!m_active || generation != m_generation || readings.size() != int(m_entries.size()))
+        return;
+    applyReadings(readings);
+}
+
+// What tick() did after polling: take the new readings, claim sensors another process has through the
+// proxy, and tell the view about the devices whose shown values changed.
+void SensorsService::applyReadings(const QList<IioReading> &readings)
 {
     bool needProxy = false;
-    for (Entry &e : m_entries) {
-        e.reader->poll();
-        if (e.reader->state() == IioDeviceReader::InUse) {
+    for (size_t i = 0; i < m_entries.size(); ++i) {
+        Entry &e = m_entries[i];
+        e.state = readings.at(int(i)).state;
+        e.values = readings.at(int(i)).values;
+        if (e.state == IioDeviceReader::InUse) {
             needProxy = true;
-            claimForKind(e.reader->info().kind);
+            claimForKind(e.info.kind);
         }
     }
     if (needProxy)
@@ -202,8 +304,8 @@ void SensorsService::tick()
 
 SensorsService::Shown SensorsService::shownFor(const Entry &entry) const
 {
-    const IioDeviceInfo &info = entry.reader->info();
-    const IioDeviceReader::State st = entry.reader->state();
+    const IioDeviceInfo &info = entry.info;
+    const IioDeviceReader::State st = entry.state;
     Shown s;
     s.state = stateName(st);
     s.source = info.buffered ? QStringLiteral("buffer") : QStringLiteral("sysfs");
@@ -213,7 +315,7 @@ SensorsService::Shown SensorsService::shownFor(const Entry &entry) const
         s.channels = proxyChannels(info.kind);
         return s;
     }
-    const QList<double> values = entry.reader->values();
+    const QList<double> &values = entry.values;
     for (int i = 0; i < info.channels.size(); ++i) {
         const IioChannelInfo &ch = info.channels.at(i);
         const double v = i < values.size() ? values.at(i) : std::numeric_limits<double>::quiet_NaN();
