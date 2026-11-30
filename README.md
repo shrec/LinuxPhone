@@ -86,6 +86,61 @@ Needs Docker (Docker Desktop on Windows/macOS). On a Linux host, enable arm64 em
 On Windows, run this from Git Bash or WSL. The first build downloads the kernel and Debian, which takes a while.
 Later builds reuse the `linuxphone-work` Docker volume.
 
+### Build options
+
+Three options make the Debian system lighter. Set them in the environment
+(`SLIM_DOCS=0 APPS="firefox calls" ./build.sh xiaomi-jasmine`) or in `devices/<name>/device.conf`;
+the environment wins. The build log prints the chosen values (`== build options: ...`).
+
+| Option | Default | Effect |
+|---|---|---|
+| `SLIM_DOCS` | `1` | Do not install `/usr/share/doc`, `man`, `info` and `help`. `/usr/share/doc/*/copyright` stays, for license compliance. `0` installs everything. |
+| `LOCALES` | `en ka` | Space-separated languages kept under `/usr/share/locale`: each one and its variants (`en`, `en_GB`, `ka@...`), plus `locale.alias`. `all` keeps everything. |
+| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. |
+
+App bundles and their packages:
+
+| Bundle | Packages |
+|---|---|
+| `firefox` | `firefox-esr`, `firefox-esr-mobile-config` (and the `revive-firefox-defaults` step, only when Firefox is built in) |
+| `calls` | `gnome-calls`, `callaudiod` |
+| `chats` | `chatty` |
+| `contacts` | `gnome-contacts` |
+| `calculator` | `gnome-calculator` |
+| `clocks` | `gnome-clocks` |
+| `editor` | `gnome-text-editor` |
+| `viewer` | `loupe` |
+| `files` | `portfolio-filemanager` |
+
+Measured in the built image (`/work/xiaomi-jasmine/rootfs`, 1.8 GB, 698 packages):
+
+| What | Size | Option |
+|---|---|---|
+| `/usr/share/locale` | 196 MB | `LOCALES` |
+| `/usr/share/doc` | 40.5 MB | `SLIM_DOCS` |
+| `/usr/share/help` | 11.6 MB | `SLIM_DOCS` |
+| `/usr/share/man` | 10 MB | `SLIM_DOCS` |
+| `/usr/share/info` | 0.6 MB | `SLIM_DOCS` |
+| `firefox-esr` | 273 MB | `APPS` (`firefox`) |
+
+Other big packages, for orientation: GNOME Contacts and Calls pull `libwebkit2gtk` (97 MB) and
+`libjavascriptcoregtk` (30 MB) through `libedataserverui`, so dropping `contacts` and `calls` saves
+those too. `gstreamer1.0-plugins-bad` pulls `onnxruntime` and `dnnl` (about 44 MB), and is not
+tied to an app bundle.
+
+The docs and locale rules are dpkg `path-exclude`/`path-include` lines that live in the image under
+`/etc/dpkg/dpkg.cfg.d/` (mmdebstrap writes them to `99mmdebstrap`), so later `apt install` runs on
+the phone stay slim too. To undo them on a running phone, delete that file, then reinstall the
+packages whose files you want back:
+
+```sh
+grep -l path-exclude /etc/dpkg/dpkg.cfg.d/* | xargs sudo rm   # as phone, with sudo
+sudo apt install --reinstall <package>                        # e.g. the app whose man page or translation you miss
+```
+
+`apt install --reinstall $(dpkg-query -f '${binary:Package} ' -W)` restores everything, but
+needs the space and a network connection.
+
 ## Install (Xiaomi Mi A2)
 
 > **This erases everything on the phone**, and Android is gone until you reflash Xiaomi's stock

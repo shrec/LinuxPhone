@@ -14,10 +14,52 @@ if [ ! -f /.dockerenv ]; then
   docker build -t linuxphone-build "$HOST_SRC"
   exec docker run --rm --privileged \
     -v "$HOST_SRC:/src" -v linuxphone-work:/work \
+    -e SLIM_DOCS -e LOCALES -e APPS \
     linuxphone-build /src/build.sh "$DEVICE"
 fi
 
+# Build options (README "Build options"): the environment beats device.conf, which beats the default.
+for v in SLIM_DOCS LOCALES APPS; do [ -z "${!v+x}" ] || printf -v "ENV_$v" %s "${!v}"; done
 . "$SRC/devices/$DEVICE/device.conf"
+for v in SLIM_DOCS LOCALES APPS; do e=ENV_$v; [ -z "${!e+x}" ] || printf -v "$v" %s "${!e}"; done
+SLIM_DOCS=${SLIM_DOCS:-1}
+LOCALES=${LOCALES:-en ka}
+APPS=${APPS-firefox calls chats contacts calculator clocks editor viewer files}   # APPS="" = minimal image
+echo "== build options: SLIM_DOCS=$SLIM_DOCS LOCALES='$LOCALES' APPS='$APPS'"
+# dpkg path filters go to mmdebstrap --dpkgopt, so they also stay in the image's /etc/dpkg/dpkg.cfg.d.
+# Later rules win: each path-include comes after the path-exclude it carves out of.
+DPKGOPTS=()
+if [ "$SLIM_DOCS" = 1 ]; then
+  for d in doc man info help; do DPKGOPTS+=("--dpkgopt=path-exclude=/usr/share/$d/*"); done
+  DPKGOPTS+=("--dpkgopt=path-include=/usr/share/doc/*/copyright")   # licence compliance
+fi
+case " $LOCALES " in
+  *" all "*) ;;
+  *)
+    DPKGOPTS+=("--dpkgopt=path-exclude=/usr/share/locale/*" "--dpkgopt=path-include=/usr/share/locale/locale.alias")
+    for l in $LOCALES; do
+      [[ $l =~ ^[A-Za-z0-9-]+$ ]] || { echo "bad LOCALES entry: $l" >&2; exit 1; }
+      for g in "$l" "${l}_*" "${l}@*"; do DPKGOPTS+=("--dpkgopt=path-include=/usr/share/locale/$g/*"); done
+    done ;;
+esac
+# Each APPS bundle is exactly these packages; core packages stay in the --include list.
+APP_PKGS=""; FIREFOX_STEP=""
+for a in $APPS; do
+  case $a in
+    firefox)
+      APP_PKGS+=,firefox-esr,firefox-esr-mobile-config
+      FIREFOX_STEP='[ ! -x /usr/local/sbin/revive-firefox-defaults ] || /usr/local/sbin/revive-firefox-defaults' ;;
+    calls) APP_PKGS+=,gnome-calls,callaudiod ;;
+    chats) APP_PKGS+=,chatty ;;
+    contacts) APP_PKGS+=,gnome-contacts ;;
+    calculator) APP_PKGS+=,gnome-calculator ;;
+    clocks) APP_PKGS+=,gnome-clocks ;;
+    editor) APP_PKGS+=,gnome-text-editor ;;
+    viewer) APP_PKGS+=,loupe ;;
+    files) APP_PKGS+=,portfolio-filemanager ;;
+    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files)" >&2; exit 1 ;;
+  esac
+done
 W=/work/$DEVICE; OUT=$SRC/out/$DEVICE; K=/work/linux-$KERNEL_TAG; D=$SRC/devices/$DEVICE
 mkdir -p "$W" "$OUT"
 KMAKE=(make -C "$K" O="$W/kbuild" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)")
@@ -49,8 +91,8 @@ echo "== rootfs (Debian forky arm64)"
 # ponytail: forky (testing) because buffyboard isn't in trixie; move to stable once it lands there.
 R=$W/rootfs; rm -rf "$R"
 # Files: the OS-wide overlay, then the device's own (devices/<name>/rootfs) on top.
-mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free-firmware \
-  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,gnome-calls,chatty,gnome-contacts,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,callaudiod,firefox-esr,firefox-esr-mobile-config,gnome-calculator,gnome-clocks,gnome-text-editor,loupe,portfolio-filemanager,wlr-randr${PACKAGES:+,$PACKAGES} \
+mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free-firmware "${DPKGOPTS[@]}" \
+  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,wlr-randr${APP_PKGS}${PACKAGES:+,$PACKAGES} \
   --customize-hook="for o in $SRC/rootfs $D/rootfs; do [ ! -d \$o ] || cp -r --no-preserve=mode,ownership \$o/. \"\$1\"/; done; chmod 755 \"\$1\"/usr/local/*bin/*" \
   --customize-hook='printf "revive (built %s) \\\\l\\n\\n" "$(date -u "+%F %H:%M UTC")" > "$1/etc/issue"' \
   --customize-hook="chroot \"\$1\" sh -ec '
@@ -59,7 +101,7 @@ mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free
       useradd -m -s /bin/bash -G sudo,netdev,iio phone; echo phone:1234 | chpasswd
       rm -f /etc/ssh/ssh_host_*
       glib-compile-schemas /usr/share/glib-2.0/schemas
-      /usr/local/sbin/revive-firefox-defaults
+      $FIREFOX_STEP
       systemctl enable systemd-networkd systemd-resolved iwd usb-gadget revive-shell ssh ModemManager modem-enable ${SERVICES:-}
       systemctl disable getty@tty1'" \
   forky "$R" http://deb.debian.org/debian
