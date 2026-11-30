@@ -9,6 +9,9 @@
 #include "backends.h"
 #include "deviceprofile.h"
 
+class QProcess;
+class QTimer;
+
 // The generic Linux backends of Display, Power, Keys and Audio, and their factories. They talk to
 // systemd-logind (QtDBus), wlopm, wpctl and /dev/input, so unlike backends.h this part is Linux only
 // and lives in its own library (revive_system_linux). The ids are what device.json selects.
@@ -29,11 +32,19 @@ public:
 
 private:
     void applyTransform(const QString &transform);
+    void startWlopm();
+    void finishWlopm(bool failed, const QString &err);
 
     BacklightDevice m_device;
     QString m_output;
     bool m_resolving = false;      // a `wlr-randr` listing is running
     QString m_pendingTransform;    // the latest transform asked for while resolving
+    QProcess *m_wlopm = nullptr;   // the one wlopm process, reused for every run
+    QTimer *m_retryTimer = nullptr; // 150 ms before a refused DPMS change is retried
+    bool m_wantedOn = true;        // the latest state asked for
+    bool m_wlopmOn = true;         // the state the current/last wlopm run applies
+    bool m_wlopmRunning = false;
+    int m_attempts = 0;            // failed runs of the current state
 };
 
 // Power: Manager.Reboot / PowerOff on the system bus, interactive=false (never ask polkit for a password).

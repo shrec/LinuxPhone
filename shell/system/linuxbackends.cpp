@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QProcess>
 #include <QSocketNotifier>
+#include <QTimer>
 #include <QVariant>
 
 #ifdef __linux__
@@ -54,10 +55,72 @@ void LogindDisplayBackend::writeBrightness(int value)
     });
 }
 
+// phoc sometimes refuses a DPMS change ("ERROR: Setting power mode for output 'DSI-1' failed.", 33 times in
+// one boot on the Mi A2), e.g. while an output commit is still pending. A fire-and-forget wlopm then leaves
+// the panel off while the shell believes it is on. So one wlopm runs at a time (two quick presses must not
+// race), the latest requested state wins, and a refused change is retried a few times.
+static const int kWlopmRetryDelayMs = 150;
+static const int kWlopmMaxAttempts = 5;
+
 void LogindDisplayBackend::setScreenPower(bool on)
 {
+    m_wantedOn = on;
+    if (m_wlopmRunning)
+        return; // finishWlopm() runs again if the wanted state differs from what this run applies
+    if (m_retryTimer && m_retryTimer->isActive()) {
+        if (on == m_wlopmOn)
+            return; // the pending retry already asks for this state
+        m_retryTimer->stop(); // a newer wanted state replaces the pending retry
+    }
+    m_attempts = 0;
+    startWlopm();
+}
+
+void LogindDisplayBackend::startWlopm()
+{
+    if (!m_wlopm) {
+        m_wlopm = new QProcess(this);
+        connect(m_wlopm, &QProcess::finished, this, [this]() {
+            const QString err = QString::fromUtf8(m_wlopm->readAllStandardError()).trimmed();
+            const bool failed = m_wlopm->exitStatus() != QProcess::NormalExit || m_wlopm->exitCode() != 0
+                                || err.contains(QStringLiteral("failed"));
+            finishWlopm(failed, err);
+        });
+        // Queued: finishWlopm() may start() again, which must not happen inside QProcess's own startup-failure path.
+        connect(m_wlopm, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                finishWlopm(true, m_wlopm->errorString());
+        }, Qt::QueuedConnection);
+        m_retryTimer = new QTimer(this);
+        m_retryTimer->setSingleShot(true);
+        m_retryTimer->setInterval(kWlopmRetryDelayMs);
+        connect(m_retryTimer, &QTimer::timeout, this, [this]() { startWlopm(); });
+    }
+    m_wlopmOn = m_wantedOn;
+    m_wlopmRunning = true;
     // Argument list, no shell: the "*" goes to wlopm as is (all outputs).
-    QProcess::startDetached(QStringLiteral("wlopm"), {on ? QStringLiteral("--on") : QStringLiteral("--off"), QStringLiteral("*")});
+    m_wlopm->start(QStringLiteral("wlopm"), {m_wlopmOn ? QStringLiteral("--on") : QStringLiteral("--off"), QStringLiteral("*")});
+}
+
+void LogindDisplayBackend::finishWlopm(bool failed, const QString &err)
+{
+    m_wlopmRunning = false;
+    if (m_wantedOn != m_wlopmOn) {
+        m_attempts = 0;
+        startWlopm(); // latest press wins, in order
+        return;
+    }
+    if (!failed) {
+        m_attempts = 0;
+        return;
+    }
+    if (++m_attempts >= kWlopmMaxAttempts) {
+        qWarning().noquote() << "display: wlopm" << (m_wlopmOn ? "--on" : "--off") << "failed after" << m_attempts
+                             << "attempts:" << err;
+        m_attempts = 0;
+        return;
+    }
+    m_retryTimer->start();
 }
 
 void LogindDisplayBackend::setRotation(int degrees)
