@@ -28,6 +28,16 @@ public:
     virtual QString id() const = 0;
     virtual CpuTimes readCpuTimes() = 0;  // valid == false when unreadable
     virtual MemInfo readMemInfo() = 0;    // valid == false when unreadable
+
+    // The dashboard's detail reads. Only called while the dashboard is open, and each has a default so a
+    // backend that does not know them stays valid: "nothing to show".
+    virtual QList<CpuCoreTimes> readCoreTimes() { return QList<CpuCoreTimes>(); }  // online cores only
+    // Frequency per core id (cpuinfo / cpufreq); the percent is filled in by the front class. Cores that are
+    // offline have online == false.
+    virtual QList<CpuCoreInfo> readCoreFrequencies() { return QList<CpuCoreInfo>(); }
+    virtual QList<ThermalZone> readThermalZones() { return QList<ThermalZone>(); }
+    virtual BatteryDetail readBatteryDetail() { return BatteryDetail(); }  // valid == false without a battery
+    virtual bool bluetoothPresent() { return false; }  // a Bluetooth controller is registered with the kernel
 };
 
 // Display: the backlight (raw device units) and the power state of the screen. Throttling, the 5%

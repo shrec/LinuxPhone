@@ -11,10 +11,14 @@ QtObject {
     // and layer-shell-qt does not apply a layer change to a mapped surface, so the launcher lives
     // in the top layer and is mapped only while home.
     property bool home: true
+    // The system dashboard (Dashboard.qml) is open: a full-screen window above the launcher and the apps.
+    // Opened from the status bar (CPU / RAM figures) and the launcher's System tile, closed by its back
+    // control or the home gesture.
+    property bool dashboardOpen: false
     // Going home: the app behind the launcher may keep keyboard focus (the home layer windows never
     // take it), so its on-screen keyboard would stay up over the launcher. Hide it; it comes back on
     // the next text-input focus.
-    onHomeChanged: if (home) Osk.hide()
+    onHomeChanged: if (home) { Osk.hide(); dashboardOpen = false }
     // Quick settings shade: progress 0 (hidden) .. 1 (open). It follows the finger while dragged and
     // settles with an animation on release.
     property real shade: 0
@@ -77,6 +81,7 @@ QtObject {
         StatusBar {
             anchors.fill: parent
             onToggleRequested: root.settleShade(!root.shadeOpen)
+            onDashboardRequested: root.dashboardOpen = !root.dashboardOpen
             onDragStarted: root.dragShadeStart()
             onDragMoved: (dy) => root.dragShadeMove(dy)
             onDragFinished: (dy, vy) => root.dragShadeEnd(dy, vy)
@@ -97,6 +102,24 @@ QtObject {
                 root.home = false
                 if (!ToplevelModel.activate(appId)) AppModel.launch(appId)
             }
+            onSystemRequested: root.dashboardOpen = true
+        }
+    }
+
+    // System dashboard: full screen like the launcher, in the same layer and mapped after it, so it covers
+    // the launcher or the app behind it. The status bar (exclusion zone) and the home strip stay visible;
+    // the home gesture or the back control closes it. Its sensors are only read while it is mapped.
+    property Window dashboardWindow: Window {
+        color: Theme.background
+        LayerShell.Window.layer: LayerShell.Window.LayerTop
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
+        visible: root.dashboardOpen
+
+        Dashboard {
+            anchors.fill: parent
+            active: root.dashboardOpen
+            onCloseRequested: root.dashboardOpen = false
         }
     }
 
@@ -122,7 +145,8 @@ QtObject {
             // activeTranslation is already reset when `active` turns false, so keep the last value.
             property real lastDy: 0
             onActiveTranslationChanged: lastDy = activeTranslation.y
-            onActiveChanged: if (!active && lastDy < -60) root.home = true
+            // The home gesture also closes the system dashboard, wherever it was opened from.
+            onActiveChanged: if (!active && lastDy < -60) { root.dashboardOpen = false; root.home = true }
         }
     }
 
@@ -154,7 +178,7 @@ QtObject {
     property Connections toplevels: Connections {
         target: ToplevelModel
         function onRowsRemoved() { if (ToplevelModel.rowCount() === 0) root.home = true }
-        function onRowsInserted() { root.home = false }
+        function onRowsInserted() { root.dashboardOpen = false; root.home = false }
     }
 
     // Screen off: a black full-screen overlay that only swallows touches, so taps on a dark screen

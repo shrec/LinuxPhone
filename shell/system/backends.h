@@ -19,25 +19,36 @@ private:
     QString m_name;
 };
 
-// /proc/stat and /proc/meminfo under `procRoot`.
+// /proc/stat and /proc/meminfo under `procRoot`; for the dashboard also the per-core frequencies, the thermal
+// zones, the battery's voltage and current and /sys/class/bluetooth under `sysRoot`.
 class ProcSystemStatsBackend : public SystemStatsBackend {
 public:
-    explicit ProcSystemStatsBackend(const QString &procRoot);
+    explicit ProcSystemStatsBackend(const QString &procRoot, const QString &sysRoot = QStringLiteral("/sys"),
+                                    const QString &batteryName = QString());
     QString id() const override { return QStringLiteral("proc"); }
     CpuTimes readCpuTimes() override;
     MemInfo readMemInfo() override;
+    QList<CpuCoreTimes> readCoreTimes() override;
+    QList<CpuCoreInfo> readCoreFrequencies() override;
+    QList<ThermalZone> readThermalZones() override;
+    BatteryDetail readBatteryDetail() override;
+    bool bluetoothPresent() override;
 
 private:
     QString m_root;
+    QString m_sysRoot;
+    QString m_batteryName;
 };
 
 // profile.batteryBackend: "" or "power_supply". An unknown id logs a warning and falls back to it.
 std::unique_ptr<BatteryBackend> createBatteryBackend(const DeviceProfile &profile,
                                                      const QString &powerSupplyRoot = QStringLiteral("/sys/class/power_supply"));
 
-// profile.statsBackend: "" or "proc". An unknown id logs a warning and falls back to it.
+// profile.statsBackend: "" or "proc". An unknown id logs a warning and falls back to it. The battery detail
+// follows profile.batteryName, so the dashboard shows the same supply as `Battery`.
 std::unique_ptr<SystemStatsBackend> createSystemStatsBackend(const DeviceProfile &profile,
-                                                             const QString &procRoot = QStringLiteral("/proc"));
+                                                             const QString &procRoot = QStringLiteral("/proc"),
+                                                             const QString &sysRoot = QStringLiteral("/sys"));
 
 // A backlight directory under /sys/class/backlight.
 struct BacklightDevice {

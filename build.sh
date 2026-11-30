@@ -55,7 +55,8 @@ mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free
   --customize-hook='printf "revive (built %s) \\\\l\\n\\n" "$(date -u "+%F %H:%M UTC")" > "$1/etc/issue"' \
   --customize-hook="chroot \"\$1\" sh -ec '
       groupadd -f netdev  # minbase has no netdev group
-      useradd -m -s /bin/bash -G sudo,netdev phone; echo phone:1234 | chpasswd
+      groupadd -f iio  # the IIO sensor files the udev rule 70-revive-iio.rules hands to this group
+      useradd -m -s /bin/bash -G sudo,netdev,iio phone; echo phone:1234 | chpasswd
       rm -f /etc/ssh/ssh_host_*
       glib-compile-schemas /usr/share/glib-2.0/schemas
       /usr/local/sbin/revive-firefox-defaults

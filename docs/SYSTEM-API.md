@@ -27,7 +27,7 @@ QML                    Battery.percent, Display.percent, Wifi.bars, Modem.state 
 front class            BatteryService, SystemStatsService, DisplayService,  shell/system/*service.*
   |                    PowerService, KeysService, AudioService,
   |                    WifiService, ModemService, OrientationService,
-  |                    AmbientLightService
+  |                    AmbientLightService, SensorsService
   |                    QML_SINGLETON, Q_PROPERTYs, timers, throttling, change detection
 backend interface      BatteryBackend, SystemStatsBackend, DisplayBackend,  shell/system/backend.h
   |                    PowerBackend, KeysBackend, AudioBackend,
@@ -39,6 +39,7 @@ backend                PowerSupplyBatteryBackend, ProcSystemStatsBackend    shel
   |                    IwdWifiBackend                                       shell/system/iwdbackend.*
   |                    ModemManagerBackend                                  shell/system/modembackend.*
   |                    SensorProxyBackend, SensorProxyLightBackend          shell/system/sensorproxybackend.*
+  |                    IioDeviceReader (used by SensorsService)             shell/system/iioreader.*
   |                    picked by createBatteryBackend(profile) ...
 device profile         /etc/revive/device.json (optional)                   shell/src/deviceprofile.*
 ```
@@ -105,6 +106,7 @@ An unknown backend id logs a warning and falls back to the default backend.
 | `SystemStats` | `cpuPercent` | busy share of all cores over the last 2 s, -1 until two samples exist |
 | | `memUsedPercent` | (MemTotal - MemAvailable) / MemTotal, -1 when unknown |
 | | `memUsedMiB`, `memTotalMiB` | the same in MiB, -1 when unknown |
+| | `active`, `memAvailableMiB`, `swapTotalMiB`, `swapUsedMiB`, `coreCount`, `cores`, `thermalZones`, `batteryDetailAvailable`, `batteryStatus`, `batteryVoltageV`, `batteryCurrentMA`, `bluetoothPresent` | the dashboard's detail, read only while `active`: see "The system dashboard" below |
 | `Display` | `available` | the device has a backlight |
 | | `percent` | brightness 0-100 (`percentChanged`) |
 | | `screenOn` | the screen is powered, as last set (`screenOnChanged`) |
@@ -157,9 +159,11 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `autoBrightness` | writable, kept in QSettings (`autoBrightness`): the user's automatic brightness choice; default `true` when `available`, else `false` (the singleton only stores it; `Main.qml` applies it) |
 | | `brightnessForLux(lux)` | backlight percent 1-100 for a lux value (`brightnessForLux` of `shell/src/autobrightness.h`) |
 | | `shouldChangeBrightness(current, target)` | true when the two percents differ by more than 5 points (smoothing threshold) |
+| `Sensors` | list model of the IIO devices | roles `name`, `kind`, `deviceState`, `source`, `channels`; `active`, `count`, `workingCount`, `refresh()`: see "Sensors (IIO) and the system dashboard" below |
 
 Battery polls every 10 s, and at once when the charger's `online` flag changes (that flag is polled every
-2 s, which is cheap). SystemStats samples every 2 s.
+2 s, which is cheap). SystemStats samples every 2 s, every second and with the per-core detail while the
+dashboard is open (`SystemStats.active`).
 
 `Wifi` follows iwd's D-Bus signals (debounced by 150 ms) and also reads every 10 s, because the signal
 strength of the connected network does not come with a signal; the same poll feeds the status bar icon, so
@@ -236,6 +240,95 @@ decides anything: the policy ("follow the light while auto brightness is on") is
   quick settings brightness slider by hand sets it to false (like Android); the "auto" chip next to the
   slider's sun glyph toggles it and is hidden while `AmbientLight.available` is false.
 
+### Sensors (IIO) and the system dashboard
+
+`Sensors` is a list model of every IIO device under `/sys/bus/iio/devices`: `ListView { model: Sensors }`. It
+is what the system dashboard (`shell/qml/Dashboard.qml`) shows per sensor, and any QML app can use it the same
+way. Measured on the Mi A2 (2026-11-30): `800f000.spmi:pmic@0:adc@3100`, `pm660-rradc`, `qcom-smgr-prox`,
+`qcom-smgr-accel`, `qcom-smgr-mag`, `qcom-smgr-gyro`, `qcom-smgr-light`.
+
+| role | meaning |
+| --- | --- |
+| `name` | the device's `name` attribute, e.g. `qcom-smgr-accel` |
+| `kind` | `accel`, `gyro`, `magnetometer`, `proximity`, `light`, `voltage`, `temperature`, `other`; from the channel names (`in_accel_*`, `in_anglvel_*`, `in_magn_*`, `in_proximity*`, `in_intensity_*` / `in_illuminance*`, `in_voltage*`, `in_temp*`), else from the device name (`iioKind` in `shell/src/iio.h`) |
+| `deviceState` | `ok` (values arrive), `nodata` (nothing read yet, or the device gives nothing), `inuse` (another process owns the device), `noperm` (the user may not use it). Not called `state`: a delegate that is an `Item` has that property already |
+| `source` | where the shown values come from: `sysfs` (polled), `buffer` (the character device) or `proxy` (iio-sensor-proxy) |
+| `channels` | list of maps `label`, `unit`, `value`, `valid`, `text`, `isBool`. `text` is the shown number (`formatIioValue`) or the proxy's text, `-` while `valid` is false; `isBool` says `value` is 0 / 1 (proximity near); the unit is `m/s²`, `rad/s`, `G`, `lx`, `mV`, `mA`, `°C` or empty (counts) |
+
+| property | meaning |
+| --- | --- |
+| `active` | writable: the dashboard is open. The devices are listed again, opened and read about five times a second while true; false closes everything (buffers off, nodes closed, proxy claims released). **Sensors are only read while `active`** |
+| `count`, `workingCount` | devices listed / devices that currently show values |
+| `refresh()` | lists and opens again (only while active) |
+
+How a device is read (`shell/system/iioreader.*`, the pure parts in `shell/src/iio.*` with `tst_iio`):
+
+- **Polled** devices (those with `*_raw` / `*_input` files, e.g. `pm660-rradc`): every poll reads `in_*_raw` or
+  `in_*_input`; value = (raw + offset) * scale. `in_temp` is milli degrees and shown in °C (`iioDisplayFactor`).
+- **Buffered** devices (every `qcom-smgr-*`: scan elements and a buffer, no `_raw` files): on start the node
+  `/dev/iio:deviceN` is opened first, then every `scan_elements/*_en` and `buffer/enable` are written. Each poll
+  drains the node and decodes the newest whole record: the channel order is `scan_elements/*_index`, each
+  sample's layout is its `*_type` (`parseScanType`: `le:s32/32>>0`, `be:u12/16>>4`, `le:s16/16X3>>0`), samples
+  are aligned to their own size and the record to the largest sample (`recordLayout`), the timestamp channel is
+  a field like the others and is not shown. A proximity or light sensor may only write a record when the value
+  changes: `ok` stays once the first one arrived, before that the state is `nodata`.
+- **In use**: `/dev/iio:deviceN` can only be opened once. When the open fails with `EBUSY` (iio-sensor-proxy
+  holds the accelerometer or the light sensor) the state is `inuse` and the shown values are the ones the proxy
+  reports: `AccelerometerOrientation` (accel), `LightLevel` (light), `ProximityNear` (proximity),
+  `CompassHeading` (magnetometer), read with `GetAll` on `net.hadess.SensorProxy`. For that the service claims the
+  sensor (`ClaimAccelerometer`, `ClaimLight`, `ClaimProximity`, `ClaimCompass`) on a D-Bus connection of its own,
+  because the proxy keeps one claim per client and the claims of `Orientation` / `AmbientLight` on the shell's main
+  connection must not be released when the dashboard closes. The claims are released when `active` turns false.
+  While the dashboard reads the accelerometer directly (nobody has claimed it through the proxy, which is the
+  default with the rotation locked), turning the rotation lock off makes the proxy's open fail until the dashboard
+  is closed.
+- A failed `open` / `write` with `EACCES` or `EPERM` gives `noperm`; any other failure `nodata`.
+
+Permissions: the shell runs as the session user. `rootfs/etc/udev/rules.d/70-revive-iio.rules` gives
+`/dev/iio:device*` to that user's seat session (`uaccess`, group `iio` as a fallback) and hands the buffer files
+(`buffer/enable`, `buffer/length`, `scan_elements/*_en`, `sampling_frequency`) to group `iio` with `g+w`.
+`build.sh` creates the group and puts the `phone` user in it. Nothing else is writable.
+
+### The system dashboard
+
+`shell/qml/Dashboard.qml` is a full-screen window like the launcher (`Main.qml` owns it: layer-shell top layer,
+mapped above the launcher and the apps; the status bar and the home strip stay visible). It opens when the CPU /
+RAM figures of the status bar are tapped (a tap anywhere else on the bar still pulls the shade down) and from the
+"System" tile that comes first in the launcher; the back control closes it, and so does the home gesture. It
+reads only `Revive.System`, never sysfs, and sets `Sensors.active` and `SystemStats.active` only while it is open.
+
+One card per part, each with a badge: **works** (accent colour: it gives values), **no data** (it exists, but gives
+nothing right now), **not available** (the hardware or the service is not there); a sensor can also read **in
+use** (values through the proxy) or **no permission**.
+
+| card | from | works when |
+| --- | --- | --- |
+| CPU | `SystemStats.cpuPercent`, `cores` (load and frequency per core, offline cores), `thermalZones` | the load is known |
+| Memory | `SystemStats.memUsedMiB`, `memTotalMiB`, `memAvailableMiB`, `swapUsedMiB`, `swapTotalMiB` | the total is known; used = total - available, like `free -m` |
+| Battery | `Battery`, and `SystemStats.batteryVoltageV` / `batteryCurrentMA` when the supply has them | a battery is readable |
+| Display | `Display.percent`, `rotation`, `Orientation`, rotation lock | the device has a backlight |
+| Sensors | one card per `Sensors` row: name, kind, badge, values (x / y / z in one row for accel, gyro and magnetometer) | the state is `ok` / `inuse` |
+| Wi-Fi, Modem, Bluetooth | `Wifi`, `Modem`, `SystemStats.bluetoothPresent` | connected, registered, a controller exists |
+| Audio | `Audio.volume` | always (there is no output name to read yet) |
+
+`SystemStats` detail (read every second while `active`, nothing otherwise):
+
+| property | meaning |
+| --- | --- |
+| `active` | writable: the dashboard is open; samples every 1 s instead of 2 s and reads the rest of this table |
+| `memAvailableMiB` | MemAvailable, -1 when unknown |
+| `swapTotalMiB`, `swapUsedMiB` | SwapTotal and SwapTotal - SwapFree; 0 / 0 without swap, -1 when unknown |
+| `coreCount`, `cores` | one map per core (offline ones too): `id`, `percent` (busy share over the last second, -1 until two samples), `freqMHz` (`cpufreq/scaling_cur_freq`, -1 unknown), `maxFreqMHz` (`cpuinfo_max_freq`), `online` |
+| `thermalZones` | one map per `/sys/class/thermal/thermal_zone*`: `name` (its `type`) and `tempC` (NaN when unreadable or not believable, below -100 or above 300 °C) |
+| `batteryDetailAvailable`, `batteryStatus`, `batteryVoltageV`, `batteryCurrentMA` | the power supply (the one `battery.name` names, else the first of type Battery): `status`, `voltage_now` in V, `current_now` in mA (as the kernel reports it, negative while discharging); NaN when the supply has no such file |
+| `bluetoothPresent` | `/sys/class/bluetooth` has an `hci*` entry |
+
+The backend reads them through `SystemStatsBackend::readCoreTimes`, `readCoreFrequencies`, `readThermalZones`,
+`readBatteryDetail` and `bluetoothPresent` (all with a "nothing" default, so a backend that does not know them
+stays valid); `ProcSystemStatsBackend` also takes the sysfs root, so tests can use a temp directory. The parsers
+are in `shell/src/sysstats.*` (`parseCoreTimes`, `coreBusyPercents`, `parseThermalTempC`, `parseScaledNumber`,
+swap and available in `parseMeminfo`) and are covered by `tst_sysstats`.
+
 `HardwareKeys` only reports the hardware keys; it never grabs the devices, so the compositor keeps seeing them.
 What a key means is policy and stays in the shell. `Main.qml` wires it:
 
@@ -291,7 +384,7 @@ without a display. The QML module itself (`revive_system`) is only built with th
 
 | capability | today |
 | --- | --- |
-| other sensors (proximity, compass) | not implemented yet; the accelerometer is `Orientation`, the light sensor is `AmbientLight` |
+| other sensors (proximity, magnetometer, gyroscope, ADCs) | `Sensors` lists and reads them (below); there is no dedicated singleton per sensor, the accelerometer is `Orientation`, the light sensor is `AmbientLight` |
 | notifications | not implemented yet |
-| Bluetooth | not implemented yet |
+| Bluetooth | only whether a controller exists (`SystemStats.bluetoothPresent`); no scanning, pairing or audio |
 | GPS | not implemented yet |

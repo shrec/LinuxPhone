@@ -25,6 +25,272 @@
     </message>
 </context>
 <context>
+    <name>Launcher</name>
+    <message>
+        <source>System</source>
+        <translation>სისტემა</translation>
+    </message>
+</context>
+<context>
+    <name>Dashboard</name>
+    <message>
+        <source>works</source>
+        <translation>მუშაობს</translation>
+    </message>
+    <message>
+        <source>in use</source>
+        <translation>გამოიყენება</translation>
+    </message>
+    <message>
+        <source>no data</source>
+        <translation>მონაცემები არ არის</translation>
+    </message>
+    <message>
+        <source>no permission</source>
+        <translation>ნებართვა არ არის</translation>
+    </message>
+    <message>
+        <source>not available</source>
+        <translation>მიუწვდომელია</translation>
+    </message>
+    <message>
+        <source>accelerometer</source>
+        <translation>აქსელერომეტრი</translation>
+    </message>
+    <message>
+        <source>gyroscope</source>
+        <translation>გიროსკოპი</translation>
+    </message>
+    <message>
+        <source>magnetometer</source>
+        <translation>მაგნიტომეტრი</translation>
+    </message>
+    <message>
+        <source>proximity</source>
+        <translation>სიახლოვე</translation>
+    </message>
+    <message>
+        <source>light</source>
+        <translation>სინათლე</translation>
+    </message>
+    <message>
+        <source>voltage</source>
+        <translation>ძაბვა</translation>
+    </message>
+    <message>
+        <source>temperature</source>
+        <translation>ტემპერატურა</translation>
+    </message>
+    <message>
+        <source>other</source>
+        <translation>სხვა</translation>
+    </message>
+    <message>
+        <source>back</source>
+        <translation>უკან</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation>სისტემა</translation>
+    </message>
+    <message>
+        <source>CPU</source>
+        <translation>პროცესორი</translation>
+    </message>
+    <message>
+        <source>%1 cores, load</source>
+        <translation>%1 ბირთვი, დატვირთვა</translation>
+    </message>
+    <message>
+        <source>offline</source>
+        <translation>გამორთულია</translation>
+    </message>
+    <message>
+        <source>temperatures</source>
+        <translation>ტემპერატურები</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>მეხსიერება</translation>
+    </message>
+    <message>
+        <source>used</source>
+        <translation>გამოყენებული</translation>
+    </message>
+    <message>
+        <source>available</source>
+        <translation>თავისუფალია</translation>
+    </message>
+    <message>
+        <source>swap</source>
+        <translation>swap</translation>
+    </message>
+    <message>
+        <source>no swap</source>
+        <translation>swap არ არის</translation>
+    </message>
+    <message>
+        <source>Battery</source>
+        <translation>ბატარეა</translation>
+    </message>
+    <message>
+        <source>level</source>
+        <translation>დონე</translation>
+    </message>
+    <message>
+        <source>state</source>
+        <translation>მდგომარეობა</translation>
+    </message>
+    <message>
+        <source>full</source>
+        <translation>სავსეა</translation>
+    </message>
+    <message>
+        <source>charging</source>
+        <translation>იტენება</translation>
+    </message>
+    <message>
+        <source>discharging</source>
+        <translation>იცლება</translation>
+    </message>
+    <message>
+        <source>current</source>
+        <translation>დენი</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>ეკრანი</translation>
+    </message>
+    <message>
+        <source>brightness</source>
+        <translation>სიკაშკაშე</translation>
+    </message>
+    <message>
+        <source>rotation</source>
+        <translation>ბრუნვა</translation>
+    </message>
+    <message>
+        <source>orientation</source>
+        <translation>ორიენტაცია</translation>
+    </message>
+    <message>
+        <source>auto-rotate</source>
+        <translation>ავტობრუნვა</translation>
+    </message>
+    <message>
+        <source>locked</source>
+        <translation>ჩაკეტილი</translation>
+    </message>
+    <message>
+        <source>on</source>
+        <translation>ჩართულია</translation>
+    </message>
+    <message>
+        <source>Sensors</source>
+        <translation>სენსორები</translation>
+    </message>
+    <message>
+        <source>no sensors found</source>
+        <translation>სენსორები ვერ მოიძებნა</translation>
+    </message>
+    <message>
+        <source>%1 of %2 sensors give values</source>
+        <translation>%1 / %2 სენსორი იძლევა მონაცემებს</translation>
+    </message>
+    <message>
+        <source>held by iio-sensor-proxy</source>
+        <translation>დაკავებულია iio-sensor-proxy-ით</translation>
+    </message>
+    <message>
+        <source>not allowed to read this sensor</source>
+        <translation>ამ სენსორის წაკითხვა აკრძალულია</translation>
+    </message>
+    <message>
+        <source>nothing read yet</source>
+        <translation>ჯერ არაფერი წაკითხულა</translation>
+    </message>
+    <message>
+        <source>yes</source>
+        <translation>დიახ</translation>
+    </message>
+    <message>
+        <source>no</source>
+        <translation>არა</translation>
+    </message>
+    <message>
+        <source>via iio-sensor-proxy</source>
+        <translation>iio-sensor-proxy-ს მეშვეობით</translation>
+    </message>
+    <message>
+        <source>Wi-Fi</source>
+        <translation>Wi-Fi</translation>
+    </message>
+    <message>
+        <source>network</source>
+        <translation>ქსელი</translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation>გამორთულია</translation>
+    </message>
+    <message>
+        <source>not connected</source>
+        <translation>არ არის დაკავშირებული</translation>
+    </message>
+    <message>
+        <source>signal</source>
+        <translation>სიგნალი</translation>
+    </message>
+    <message>
+        <source>Modem</source>
+        <translation>მოდემი</translation>
+    </message>
+    <message>
+        <source>reason</source>
+        <translation>მიზეზი</translation>
+    </message>
+    <message>
+        <source>operator</source>
+        <translation>ოპერატორი</translation>
+    </message>
+    <message>
+        <source>SIM</source>
+        <translation>SIM</translation>
+    </message>
+    <message>
+        <source>Bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+    <message>
+        <source>controller</source>
+        <translation>კონტროლერი</translation>
+    </message>
+    <message>
+        <source>present</source>
+        <translation>არსებობს</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>არ არის</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>აუდიო</translation>
+    </message>
+    <message>
+        <source>output</source>
+        <translation>გამოსვლა</translation>
+    </message>
+    <message>
+        <source>default</source>
+        <translation>ნაგულისხმევი</translation>
+    </message>
+    <message>
+        <source>volume</source>
+        <translation>ხმა</translation>
+    </message>
+</context>
+<context>
     <name>QuickSettings</name>
     <message>
         <source>wifi</source>

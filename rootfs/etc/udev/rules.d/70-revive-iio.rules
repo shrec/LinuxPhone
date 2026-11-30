@@ -1,0 +1,11 @@
+# Revive: let the session user read the IIO sensors (accelerometer, gyroscope, magnetometer, proximity,
+# light and the PMIC ADCs) for the system dashboard in revive-shell. See docs/SYSTEM-API.md (Sensors).
+#
+# 1. The character device /dev/iio:deviceN carries the samples of buffered sensors (all qcom-smgr-*). The
+#    user of the active seat session gets an ACL (uaccess); group iio is the fallback.
+SUBSYSTEM=="iio", KERNEL=="iio:device*", GROUP="iio", MODE="0660", TAG+="uaccess"
+#
+# 2. A buffered sensor is switched on through sysfs (scan_elements/*_en, buffer/enable), which is root-only
+#    by default. Hand just those files to group iio (the phone user is in it, see build.sh) and make them
+#    group-writable. The values themselves (*_raw, *_scale ...) are world-readable already.
+SUBSYSTEM=="iio", KERNEL=="iio:device*", ACTION=="add|change", RUN+="/bin/sh -c 'for f in /sys%p/buffer/enable /sys%p/buffer/length /sys%p/buffer0/enable /sys%p/buffer0/length /sys%p/scan_elements/*_en /sys%p/sampling_frequency; do [ -e $$f ] && chgrp iio $$f && chmod g+w $$f; done; true'"

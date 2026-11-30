@@ -4,7 +4,7 @@ import Revive.Shell
 
 // A line icon drawn as QtQuick.Shapes, by default in the theme's accent colour, so it follows the theme
 // (readable in revive-dark and revive-light). The path data is a 24x24 design (stroke 1.75, round caps
-// and joins) scaled to the item size. `name` is one of phone, messages, contacts, camera, cpu, ram.
+// and joins) scaled to the item size. `name` is one of phone, messages, contacts, camera, cpu, ram, system.
 Item {
     id: icon
     property string name: ""
@@ -22,7 +22,10 @@ Item {
                 "M9 2v3M12 2v3M15 2v3M9 19v3M12 19v3M15 19v3M2 9h3M2 12h3M2 15h3M19 9h3M19 12h3M19 15h3"],
         // memory module: wide body with a notch in the bottom edge, four chips, contact lines below
         "ram": ["M4.5 6h15a1 1 0 0 1 1 1v10H14v-1.5h-4V17H3.5V7a1 1 0 0 1 1-1z M5 9h2.5v3H5z M8.5 9H11v3H8.5z M12 9h2.5v3H12z M15.5 9H18v3h-2.5z",
-                "M5.5 17.5v2.5M8 17.5v2.5M16 17.5v2.5M18.5 17.5v2.5"]
+                "M5.5 17.5v2.5M8 17.5v2.5M16 17.5v2.5M18.5 17.5v2.5"],
+        // system dashboard: a screen with a pulse line across it
+        "system": ["M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z",
+                   "M6 11h2.5l1.5-3.5 3 7 1.5-3.5H18M9 20.5h6M12 17v3.5"]
     })
     readonly property var paths: pathData[name] !== undefined ? pathData[name] : []
 

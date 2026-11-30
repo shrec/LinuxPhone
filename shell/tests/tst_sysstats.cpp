@@ -139,6 +139,105 @@ private slots:
         QFETCH(QByteArray, input);
         QVERIFY(!parseMeminfo(input).valid);
     }
+    // ---- per core, swap, thermal ----
+    void parsesPerCoreLines() {
+        const QList<CpuCoreTimes> cores = parseCoreTimes("cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0 0 0\ncpu1 50 0 50 300 100 0 0\nintr 1\n");
+        QCOMPARE(cores.size(), 2);
+        QCOMPARE(cores.at(0).id, 0);
+        QCOMPARE(cores.at(0).times.total, quint64(500));
+        QCOMPARE(cores.at(0).times.idle, quint64(400));
+        QCOMPARE(cores.at(1).id, 1);
+        QCOMPARE(cores.at(1).times.total, quint64(500));
+        QCOMPARE(cores.at(1).times.idle, quint64(400));  // idle + iowait
+        QVERIFY(cores.at(1).times.valid);
+    }
+    void offlineCoresHaveNoLine() {
+        const QList<CpuCoreTimes> cores = parseCoreTimes("cpu 3 0 3 3\ncpu0 1 1 1 1\ncpu2 2 2 2 2\n");
+        QCOMPARE(cores.size(), 2);
+        QCOMPARE(cores.at(0).id, 0);
+        QCOMPARE(cores.at(1).id, 2);
+    }
+    void malformedCoreLinesAreSkipped() {
+        const QList<CpuCoreTimes> cores = parseCoreTimes("cpu0 1 2 x 4\ncpux 1 2 3 4\ncpu-1 1 2 3 4\ncpu 1 2 3 4\ncpu1 1 2 3 4\ncpu3 1 2\n");
+        QCOMPARE(cores.size(), 1);
+        QCOMPARE(cores.at(0).id, 1);
+        QVERIFY(parseCoreTimes(QByteArray()).isEmpty());
+    }
+    void tabsAndCarriageReturnsInCoreLines() {
+        const QList<CpuCoreTimes> cores = parseCoreTimes("cpu0\t1  2\t3 4\r\n");
+        QCOMPARE(cores.size(), 1);
+        QCOMPARE(cores.at(0).times.total, quint64(10));
+    }
+    void coreBusyPercentsMatchCoresById() {
+        auto core = [](int id, quint64 total, quint64 idle) {
+            CpuCoreTimes c;
+            c.id = id;
+            c.times.total = total;
+            c.times.idle = idle;
+            c.times.valid = true;
+            return c;
+        };
+        const QList<CpuCoreTimes> prev = {core(0, 1000, 800), core(1, 1000, 500)};
+        const QList<CpuCoreTimes> cur = {core(0, 1200, 900), core(1, 1100, 500), core(3, 100, 50)};
+        const QList<int> percents = coreBusyPercents(prev, cur);
+        QCOMPARE(percents.size(), 3);
+        QCOMPARE(percents.at(0), 50);
+        QCOMPARE(percents.at(1), 100);
+        QCOMPARE(percents.at(2), -1);  // no previous sample for core 3
+        QCOMPARE(coreBusyPercents(QList<CpuCoreTimes>(), cur).at(0), -1);
+        QVERIFY(coreBusyPercents(prev, QList<CpuCoreTimes>()).isEmpty());
+    }
+    void parsesAvailableAndSwap() {
+        const MemInfo m = parseMeminfo("MemTotal: 2048000 kB\nMemAvailable: 512000 kB\nSwapTotal: 1048576 kB\nSwapFree: 524288 kB\n");
+        QVERIFY(m.valid);
+        QCOMPARE(m.availableMiB, 500);
+        QCOMPARE(m.swapTotalKiB, qint64(1048576));
+        QCOMPARE(m.swapFreeKiB, qint64(524288));
+        QCOMPARE(m.swapTotalMiB, 1024);
+        QCOMPARE(m.swapUsedMiB, 512);
+    }
+    void noSwapLinesMeansNoSwap() {
+        const MemInfo m = parseMeminfo("MemTotal: 2048000 kB\nMemAvailable: 512000 kB\n");
+        QVERIFY(m.valid);
+        QCOMPARE(m.swapTotalMiB, 0);
+        QCOMPARE(m.swapUsedMiB, 0);
+    }
+    void swapOffMeansZero() {
+        const MemInfo m = parseMeminfo("MemTotal: 2048000 kB\nMemAvailable: 512000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n");
+        QVERIFY(m.valid);
+        QCOMPARE(m.swapTotalMiB, 0);
+        QCOMPARE(m.swapUsedMiB, 0);
+    }
+    void brokenSwapLinesDoNotHideTheMemory() {
+        const MemInfo broken = parseMeminfo("MemTotal: 2048000 kB\nMemAvailable: 512000 kB\nSwapTotal: lots kB\nSwapFree: 5 kB\n");
+        QVERIFY(broken.valid);
+        QCOMPARE(broken.usedPercent, 75);
+        QCOMPARE(broken.swapTotalMiB, 0);
+        const MemInfo inverted = parseMeminfo("MemTotal: 2048000 kB\nMemAvailable: 512000 kB\nSwapTotal: 100 kB\nSwapFree: 200 kB\n");
+        QVERIFY(inverted.valid);
+        QCOMPARE(inverted.swapTotalMiB, 0);
+    }
+    void parsesScaledNumbers() {
+        QCOMPARE(parseScaledNumber("3700000\n", 1e-6), 3.7);
+        QCOMPARE(parseScaledNumber("-1500\n", 0.001), -1.5);
+        QCOMPARE(parseScaledNumber("  42  ", 1.0), 42.0);
+        QVERIFY(qIsNaN(parseScaledNumber("", 1.0)));
+        QVERIFY(qIsNaN(parseScaledNumber("x", 1.0)));
+        QVERIFY(qIsNaN(parseScaledNumber("1 2", 1.0)));
+        QVERIFY(qIsNaN(parseScaledNumber("nan", 1.0)));
+        QVERIFY(qIsNaN(parseScaledNumber("inf", 1.0)));
+    }
+    void parsesThermalTemperatures() {
+        QCOMPARE(parseThermalTempC("36500\n"), 36.5);
+        QCOMPARE(parseThermalTempC("-5000\n"), -5.0);
+        QCOMPARE(parseThermalTempC("0\n"), 0.0);
+    }
+    void unbelievableThermalTemperaturesAreNaN() {
+        QVERIFY(qIsNaN(parseThermalTempC("")));
+        QVERIFY(qIsNaN(parseThermalTempC("garbage")));
+        QVERIFY(qIsNaN(parseThermalTempC("400000")));    // 400 degrees
+        QVERIFY(qIsNaN(parseThermalTempC("-150000")));   // -150 degrees
+    }
 };
 
 QTEST_MAIN(TstSysStats)

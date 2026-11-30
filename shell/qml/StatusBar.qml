@@ -9,14 +9,26 @@ Rectangle {
     property string now: Qt.formatTime(new Date(), "hh:mm")
     Timer { interval: 1000; running: true; repeat: true; onTriggered: bar.now = Qt.formatTime(new Date(), "hh:mm") }
 
-    // Tap toggles the quick settings shade. A downward drag pulls it down with the finger: the touch
+    // Tap toggles the quick settings shade, except on the CPU / RAM figures: that opens the system dashboard.
+    // A downward drag pulls the shade down with the finger: the touch
     // stays on this window while the finger moves over the screen, so the drag is reported as a
     // total dy (px) plus the release velocity (px/s).
     signal toggleRequested()
+    signal dashboardRequested()
     signal dragStarted()
     signal dragMoved(real dy)
     signal dragFinished(real dy, real vy)
-    TapHandler { onTapped: bar.toggleRequested() }
+    TapHandler {
+        onTapped: (eventPoint) => {
+            // One handler decides, so a tap on the figures never also pulls the shade down. The bar is
+            // only 28 px high: the figures get 12 px of slack at each side for a finger.
+            const p = bar.mapToItem(load, eventPoint.position.x, eventPoint.position.y)
+            if (p.x >= -12 && p.x <= load.width + 12)
+                bar.dashboardRequested()
+            else
+                bar.toggleRequested()
+        }
+    }
     DragHandler {
         target: null  // detect the gesture only; don't move the bar
         xAxis.enabled: false
