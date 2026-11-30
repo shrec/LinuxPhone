@@ -51,6 +51,7 @@ Item {
     onOpenChanged: {
         if (open) {
             Display.refresh()
+            Audio.refresh()  // the level may have changed elsewhere (another app, wpctl)
             ThemeModel.reload()  // picks up theme files dropped in since the last time
         } else {
             askPath = ""
@@ -300,11 +301,11 @@ Item {
             anchors { top: brightnessRow.bottom; left: parent.left; right: parent.right }
             height: 48
 
-            Text {
+            LineIcon {
                 id: speaker
-                anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
-                text: "<)"; color: Theme.accent
-                font { family: Theme.mono; pixelSize: 24; bold: true }
+                name: "speaker"
+                width: 26; height: 26
+                anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
             }
 
             Text {

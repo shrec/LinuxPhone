@@ -14,6 +14,9 @@ Rectangle {
     radius: 6
 
     function show() {
+        // Appearing: the level may be stale (changed elsewhere); read it again, without a bar.
+        if (!shown)
+            Audio.refresh()
         shown = true
         hideTimer.restart()
     }
@@ -21,15 +24,15 @@ Rectangle {
     Timer {
         id: hideTimer
         interval: 1500
-        onTriggered: osd.shown = false
+        // A finger on the bar keeps it up; the release restarts the timer.
+        onTriggered: if (!touch.pressed) osd.shown = false
     }
 
-    Text {
+    LineIcon {
         id: label
-        anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-        text: qsTr("vol")
-        color: Theme.accent
-        font { family: Theme.mono; pixelSize: 13; bold: true }
+        name: "speaker"
+        width: 22; height: 22
+        anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
     }
 
     Rectangle {
@@ -45,6 +48,24 @@ Rectangle {
             radius: 3
             color: Theme.accent
         }
+    }
+
+    // Touch: a tap or a drag along the bar sets the level, the same call as the quick-settings slider.
+    // While a finger is down the bar stays up; the hide timer restarts on release. The window is only
+    // mapped while shown (Main.qml), so a hidden bar takes no input. The area reaches a little beyond the
+    // thin track so a finger can hit it.
+    MouseArea {
+        id: touch
+        anchors { fill: track; leftMargin: -10; rightMargin: -10; topMargin: -14; bottomMargin: -14 }
+        preventStealing: true
+        function apply(mouse) {
+            const x = mapToItem(track, mouse.x, 0).x
+            Audio.setVolume(Math.round(Math.max(0, Math.min(1, x / track.width)) * 100))
+        }
+        onPressed: (mouse) => { hideTimer.stop(); apply(mouse) }
+        onPositionChanged: (mouse) => { if (pressed) apply(mouse) }
+        onReleased: hideTimer.restart()
+        onCanceled: hideTimer.restart()
     }
 
     Text {

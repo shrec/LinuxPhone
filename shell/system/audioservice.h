@@ -5,7 +5,8 @@
 #include <QtQml/qqmlregistration.h>
 #include "backend.h"
 
-// QML: `import Revive.System`, then Audio.volume / Audio.stepVolume(+1 or -1) / Audio.setVolume(percent).
+// QML: `import Revive.System`, then Audio.volume / Audio.stepVolume(+1 or -1) / Audio.setVolume(percent) /
+// Audio.refresh().
 // The output volume of the default sink; where it comes from is the backend's business (device profile,
 // audio.backend).
 //
@@ -30,6 +31,9 @@ public:
     Q_INVOKABLE void stepVolume(int direction);
     // Sets the system volume to `percent` (clamped to 0-100); `volume` follows once it was read back.
     Q_INVOKABLE void setVolume(int percent);
+    // Re-reads the level (it may have changed elsewhere: another app, wpctl). The read goes through the
+    // job queue after whatever is running or pending, and pops no on-screen bar (no volumeUpdated()).
+    Q_INVOKABLE void refresh();
 
 signals:
     void volumeChanged();
@@ -49,5 +53,6 @@ private:
     int m_pendingAbsolute = -1;  // latest absolute level not yet sent (0-100), -1 = none
     int m_retriesLeft = 10;  // initial-read retries still allowed
     bool m_volumeKnown = false;  // a read has given a level
+    bool m_refreshPending = false;  // refresh() asked for a read that waits for the running job
     bool m_busy = false;
 };

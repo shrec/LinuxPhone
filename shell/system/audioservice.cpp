@@ -48,6 +48,18 @@ void AudioService::setVolume(int percent)
     applyPending();
 }
 
+// Re-reads the level without a bar. Goes through the one-job queue: with a job running the read waits
+// for it (finishJob), so it never overlaps a change and never reports a level older than that change.
+void AudioService::refresh()
+{
+    m_refreshPending = true;
+    if (m_busy)
+        return;
+    m_refreshPending = false;
+    m_busy = true;
+    readVolume(false);
+}
+
 void AudioService::setCachedVolume(int percent)
 {
     if (percent < 0 || percent == m_volume)
@@ -114,4 +126,10 @@ void AudioService::finishJob()
 {
     m_busy = false;
     applyPending();
+    // A requested refresh reads after the changes that were queued before it.
+    if (!m_busy && m_refreshPending) {
+        m_refreshPending = false;
+        m_busy = true;
+        readVolume(false);
+    }
 }
