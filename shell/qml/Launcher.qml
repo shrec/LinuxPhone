@@ -5,6 +5,7 @@ Item {
     id: root
     signal launch(string appId)
     signal systemRequested()  // the "System" tile: open the system dashboard
+    signal activateWindow(int row)  // an "Open apps" entry: bring that window up
 
     // App names come from the .desktop files in the UI language: rescan when it changes.
     Connections {
@@ -28,11 +29,100 @@ Item {
         onLaunch: (appId) => root.launch(appId)
     }
 
+    // Open apps: one entry per window in ToplevelModel (rows are windows, so two windows of one app stay
+    // distinct). Only shown while a window exists; collapses to no height otherwise.
+    Item {
+        id: openApps
+        readonly property bool shown: openList.count > 0
+        anchors { top: clock.bottom; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 }
+        height: shown ? 20 + 52 + 8 : 0
+        visible: shown
+
+        // Desktop icon name for a window's Wayland app_id: the grid's own cell for the matching desktop
+        // entry. Reading appRepeater.count re-resolves it when the app list reloads.
+        function iconFor(waylandAppId) {
+            for (let i = 0; i < appRepeater.count; ++i) {
+                const cell = appRepeater.itemAt(i)
+                if (cell && AppModel.matches(cell.appId, waylandAppId))
+                    return cell.icon
+            }
+            return ""
+        }
+
+        Text {
+            id: openAppsTitle
+            anchors { top: parent.top; left: parent.left }
+            text: qsTr("Open apps"); color: Theme.dim
+            font { family: Theme.mono; pixelSize: 11 }
+        }
+        ListView {
+            id: openList
+            anchors { top: openAppsTitle.bottom; topMargin: 4; left: parent.left; right: parent.right }
+            height: 52
+            orientation: ListView.Horizontal
+            spacing: 8
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: ToplevelModel
+            delegate: Rectangle {
+                id: entry
+                required property int index
+                required property string appId
+                required property string title
+                readonly property string iconName: { appRepeater.count; return openApps.iconFor(appId) }
+                width: 168; height: 52
+                radius: 12; color: Theme.panel
+                border { color: bodyTap.pressed ? Theme.accent : Theme.dim; width: 1 }
+
+                Item {  // icon + title: a tap brings this window up
+                    id: body
+                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: closeButton.left }
+                    Image {
+                        id: entryImg
+                        anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                        width: 28; height: 28
+                        source: entry.iconName ? "image://icon/" + entry.iconName : ""
+                        sourceSize: Qt.size(64, 64)
+                        fillMode: Image.PreserveAspectFit
+                        visible: status === Image.Ready
+                    }
+                    Text {  // no icon: terminal-style letter
+                        anchors.centerIn: entryImg
+                        visible: entryImg.status !== Image.Ready
+                        text: (entry.title || entry.appId).charAt(0).toUpperCase()
+                        color: Theme.accent
+                        font { family: Theme.mono; pixelSize: 18; bold: true }
+                    }
+                    Text {
+                        anchors { left: entryImg.right; leftMargin: 8; right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                        elide: Text.ElideRight
+                        text: entry.title || entry.appId; color: Theme.text
+                        font { family: Theme.mono; pixelSize: 11 }
+                    }
+                    TapHandler { id: bodyTap; onTapped: root.activateWindow(entry.index) }
+                }
+                Item {
+                    id: closeButton
+                    anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                    width: 40
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("close")
+                    Text {
+                        anchors.centerIn: parent
+                        text: "×"; color: closeTap.pressed ? Theme.accent : Theme.text
+                        font { family: Theme.mono; pixelSize: 22 }
+                    }
+                    TapHandler { id: closeTap; onTapped: ToplevelModel.closeAt(entry.index) }
+                }
+            }
+        }
+    }
+
     // The "System" tile comes first, then the apps. A Flow in a Flickable instead of a GridView: the tile is
     // not part of AppModel, and a Flow lays it out as one more cell in front of the Repeater's.
     Flickable {
         id: grid
-        anchors { top: clock.bottom; bottom: dock.top; left: parent.left; right: parent.right
+        anchors { top: openApps.bottom; bottom: dock.top; left: parent.left; right: parent.right
                   leftMargin: 12; rightMargin: 12; bottomMargin: 8 }
         clip: true
         contentWidth: width
@@ -78,6 +168,7 @@ Item {
             }
 
             Repeater {
+                id: appRepeater
                 model: AppModel
                 delegate: Item {
                     id: cell

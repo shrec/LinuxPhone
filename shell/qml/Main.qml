@@ -112,6 +112,10 @@ QtObject {
                 if (!ToplevelModel.activate(appId)) AppModel.launch(appId)
             }
             onSystemRequested: root.dashboardOpen = true
+            onActivateWindow: (row) => {
+                root.home = false  // same state change as a launcher tap; the window is already running
+                ToplevelModel.activateAt(row)
+            }
         }
     }
 

@@ -190,4 +190,24 @@ void ToplevelModel::closeActive()
         h->close();
 }
 
+void ToplevelModel::activateAt(int row)
+{
+    if (row < 0 || row >= m_toplevels.size())
+        return;
+    ToplevelHandle *h = m_toplevels.at(row);
+    if (h->minimized)
+        h->unset_minimized();
+    if (wl_seat *seat = firstSeat())
+        h->activate(seat);
+    else
+        qWarning() << "ToplevelModel: no wl_seat, cannot activate" << h->appId;
+}
+
+void ToplevelModel::closeAt(int row)
+{
+    if (row < 0 || row >= m_toplevels.size())
+        return;
+    m_toplevels.at(row)->close();
+}
+
 #include "toplevelmodel.moc"

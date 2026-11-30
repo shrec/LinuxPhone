@@ -30,6 +30,14 @@
         <source>System</source>
         <translation>სისტემა</translation>
     </message>
+    <message>
+        <source>Open apps</source>
+        <translation>გახსნილი აპები</translation>
+    </message>
+    <message>
+        <source>close</source>
+        <translation>დახურვა</translation>
+    </message>
 </context>
 <context>
     <name>Dashboard</name>

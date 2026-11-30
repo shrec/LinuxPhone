@@ -27,6 +27,10 @@ public:
     // Minimizes the active window, which reveals the launcher below it.
     Q_INVOKABLE void minimizeActive();
     Q_INVOKABLE void closeActive();
+    // Per-window variants for the launcher's "Open apps" strip: they act on that row's own handle, so
+    // two windows of one app stay distinct. An out-of-range row does nothing.
+    Q_INVOKABLE void activateAt(int row);
+    Q_INVOKABLE void closeAt(int row);
 
 private:
     void toplevelCreated(ToplevelHandle *handle);
