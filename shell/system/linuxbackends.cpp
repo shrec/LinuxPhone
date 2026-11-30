@@ -201,9 +201,14 @@ void LogindPowerBackend::call(const QString &method, std::function<void(const QS
 
 // ---- Keys -------------------------------------------------------------------------------------------
 
+static constexpr int kRepeatDelayMs = 400;     // a held volume key waits this long before it starts repeating
+static constexpr int kRepeatIntervalMs = 100;  // then steps once per this interval until released
+
 EvdevKeysBackend::EvdevKeysBackend(const QStringList &names, const QString &inputRoot, QObject *parent)
-    : QObject(parent), m_names(names), m_root(inputRoot)
+    : QObject(parent), m_names(names), m_root(inputRoot), m_repeatTimer(this)
 {
+    m_repeatTimer.setSingleShot(false);
+    connect(&m_repeatTimer, &QTimer::timeout, this, [this]() { onRepeatTimeout(); });
 }
 
 EvdevKeysBackend::~EvdevKeysBackend()
@@ -291,9 +296,15 @@ void EvdevKeysBackend::onDeviceReadable(int fd)
             if (ev.code == KEY_POWER && ev.value == 1) {
                 if (m_power)
                     m_power();
-            } else if ((ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) && (ev.value == 1 || ev.value == 2)) {
-                if (m_volume)
-                    m_volume(ev.code == KEY_VOLUMEUP ? 1 : -1);
+            } else if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
+                // Kernel repeats (value 2) are ignored: autorepeat is done in software below.
+                if (ev.value == 1) {
+                    if (m_volume)
+                        m_volume(ev.code == KEY_VOLUMEUP ? 1 : -1);
+                    startRepeat(fd, ev.code);  // replaces the repeat of the other volume key
+                } else if (ev.value == 0 && m_repeatKey == static_cast<int>(ev.code)) {
+                    stopRepeat();
+                }
             }
         }
     }
@@ -301,6 +312,8 @@ void EvdevKeysBackend::onDeviceReadable(int fd)
 
 void EvdevKeysBackend::closeDevice(int fd)
 {
+    if (m_repeatFd == fd)
+        stopRepeat();
     for (int i = 0; i < m_devices.size(); ++i) {
         if (m_devices.at(i).fd != fd)
             continue;
@@ -311,10 +324,38 @@ void EvdevKeysBackend::closeDevice(int fd)
         return;
     }
 }
+
+void EvdevKeysBackend::stopRepeat()
+{
+    m_repeatTimer.stop();
+    m_repeatKey = 0;
+    m_repeatFd = -1;
+}
+
+void EvdevKeysBackend::startRepeat(int fd, int code)
+{
+    m_repeatKey = code;
+    m_repeatFd = fd;
+    m_repeatTimer.start(kRepeatDelayMs);
+}
+
+void EvdevKeysBackend::onRepeatTimeout()
+{
+    if (m_repeatKey == 0) {
+        m_repeatTimer.stop();
+        return;
+    }
+    m_repeatTimer.setInterval(kRepeatIntervalMs);
+    if (m_volume)
+        m_volume(m_repeatKey == KEY_VOLUMEUP ? 1 : -1);
+}
 #else
 int EvdevKeysBackend::openDevices(const QStringList &) { return 0; }
 void EvdevKeysBackend::onDeviceReadable(int) {}
 void EvdevKeysBackend::closeDevice(int) {}
+void EvdevKeysBackend::stopRepeat() {}
+void EvdevKeysBackend::startRepeat(int, int) {}
+void EvdevKeysBackend::onRepeatTimeout() {}
 #endif
 
 // ---- Audio ------------------------------------------------------------------------------------------

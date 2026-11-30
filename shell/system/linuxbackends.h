@@ -10,7 +10,7 @@
 #include "deviceprofile.h"
 
 class QProcess;
-class QTimer;
+#include <QTimer>  // EvdevKeysBackend holds its autorepeat timer by value
 
 // The generic Linux backends of Display, Power, Keys and Audio, and their factories. They talk to
 // systemd-logind (QtDBus), wlopm, wpctl and /dev/input, so unlike backends.h this part is Linux only
@@ -80,12 +80,18 @@ private:
     int openDevices(const QStringList &names);
     void onDeviceReadable(int fd);
     void closeDevice(int fd);
+    void startRepeat(int fd, int code);
+    void stopRepeat();
+    void onRepeatTimeout();
 
     QStringList m_names;
     QString m_root;
     QList<Device> m_devices;
     std::function<void()> m_power;
     std::function<void(int)> m_volume;
+    QTimer m_repeatTimer;  // software autorepeat of the held volume key
+    int m_repeatKey = 0;   // KEY_VOLUMEUP / KEY_VOLUMEDOWN being repeated, 0 when none
+    int m_repeatFd = -1;   // the device that reported that key
 };
 
 // Audio: the PipeWire default sink through `wpctl`.
