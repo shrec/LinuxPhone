@@ -3,6 +3,9 @@
 #include <QtQml/qqmlregistration.h>
 #include "desktopentry.h"
 
+class QFileSystemWatcher;
+class QTimer;
+
 // Installed apps for the launcher, and launching them.
 class AppModel : public QAbstractListModel {
     Q_OBJECT
@@ -23,5 +26,9 @@ public:
 
 private:
     const AppEntry *find(const QString &appId) const;
+    static QStringList scanDirs();
+    void rearmWatches();
     QList<AppEntry> m_apps;
+    QFileSystemWatcher *m_watcher;
+    QTimer *m_coalesce;
 };

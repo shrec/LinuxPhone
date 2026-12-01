@@ -59,6 +59,11 @@ add_test(NAME iio COMMAND tst_iio)
 qt_add_executable(tst_notifications tests/tst_notifications.cpp)
 target_link_libraries(tst_notifications PRIVATE revive_core Qt6::Test)
 add_test(NAME notifications COMMAND tst_notifications)
+# AppModel needs only Core at runtime; QmlIntegration is header-only (qqmlregistration.h). The test
+# supplies LanguageModel::activeLanguage() itself so the QML-dependent languagemodel.cpp stays out.
+qt_add_executable(tst_appmodel tests/tst_appmodel.cpp src/appmodel.cpp src/appmodel.h)
+target_link_libraries(tst_appmodel PRIVATE revive_core Qt6::QmlIntegration Qt6::Test)
+add_test(NAME appmodel COMMAND tst_appmodel)
 
 if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS WaylandClient DBus LinguistTools)
@@ -88,7 +93,7 @@ if(WIN32)
   get_filename_component(_cxx_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
   # Some Windows machines carry other MinGW runtime DLLs in System32, which Windows loads before
   # PATH. Put the matching runtime and Qt DLLs next to the test exe, which is searched first.
-  foreach(_t tst_desktopentry tst_status tst_wifi tst_cellular tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile tst_orientation tst_autobrightness tst_iio tst_notifications)
+  foreach(_t tst_desktopentry tst_status tst_wifi tst_cellular tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile tst_orientation tst_autobrightness tst_iio tst_notifications tst_appmodel)
     add_custom_command(TARGET ${_t} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:Qt6::Core> $<TARGET_FILE:Qt6::Gui> $<TARGET_FILE:Qt6::Test>

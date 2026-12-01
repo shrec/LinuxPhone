@@ -1,10 +1,23 @@
 #include "appmodel.h"
 #include "languagemodel.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QProcess>
 #include <QRandomGenerator>
 #include <QStandardPaths>
+#include <QTimer>
 
-AppModel::AppModel(QObject *parent) : QAbstractListModel(parent) { reload(); }
+AppModel::AppModel(QObject *parent)
+    : QAbstractListModel(parent), m_watcher(new QFileSystemWatcher(this)), m_coalesce(new QTimer(this))
+{
+    // Bursts (apt writes many files) coalesce into one reload.
+    m_coalesce->setSingleShot(true);
+    m_coalesce->setInterval(300);
+    connect(m_coalesce, &QTimer::timeout, this, &AppModel::reload);
+    connect(m_watcher, &QFileSystemWatcher::directoryChanged, m_coalesce, qOverload<>(&QTimer::start));
+    reload();
+}
 
 int AppModel::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : int(m_apps.size()); }
 
@@ -25,13 +38,43 @@ QHash<int, QByteArray> AppModel::roleNames() const
     return {{NameRole, "name"}, {IconRole, "icon"}, {AppIdRole, "appId"}};
 }
 
+QStringList AppModel::scanDirs()
+{
+    // REVIVE_APP_DIRS (a PATH-style list: ':' on Linux, ';' on Windows, where ':' is in "C:/")
+    // overrides the XDG locations, for testing.
+    const QString env = qEnvironmentVariable("REVIVE_APP_DIRS");
+    return env.isEmpty()
+        ? QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)
+        : env.split(QDir::listSeparator(), Qt::SkipEmptyParts);
+}
+
+void AppModel::rearmWatches()
+{
+    // Watch each scanned directory that exists; for a missing one, its nearest existing parent, so
+    // the directory being created later is noticed. Re-armed after every reload because Qt drops
+    // a watch when its directory is removed.
+    const QStringList old = m_watcher->directories();
+    if (!old.isEmpty()) m_watcher->removePaths(old);
+    QStringList paths;
+    for (const QString &dir : scanDirs()) {
+        // Walk up by path: QDir::cdUp() refuses to step into a missing directory, so it would stop
+        // after one level when several are missing (~/.local/share/applications on a fresh home).
+        QString p = QDir::cleanPath(QDir::current().absoluteFilePath(dir));
+        while (!QFileInfo(p).isDir()) {
+            const QString up = QFileInfo(p).path();
+            if (up == p) break;
+            p = up;
+        }
+        if (QFileInfo(p).isDir() && !paths.contains(p)) paths << p;
+    }
+    if (!paths.isEmpty()) m_watcher->addPaths(paths);
+}
+
 void AppModel::reload()
 {
-    // REVIVE_APP_DIRS (colon-separated) overrides the XDG locations, for testing.
-    const QString env = qEnvironmentVariable("REVIVE_APP_DIRS");
-    const QStringList dirs = env.isEmpty()
-        ? QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)
-        : env.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+    // Watch first, then scan: a change made while scanning fires the watch again, so it is never lost.
+    rearmWatches();
+    const QStringList dirs = scanDirs();
     beginResetModel();
     m_apps = DesktopEntry::scan(dirs, LanguageModel::activeLanguage());  // Name[xx] follows the UI language
     endResetModel();
