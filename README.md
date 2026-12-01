@@ -96,7 +96,7 @@ the environment wins. The build log prints the chosen values (`== build options:
 |---|---|---|
 | `SLIM_DOCS` | `1` | Do not install `/usr/share/doc`, `man`, `info` and `help`. `/usr/share/doc/*/copyright` stays, for license compliance. `0` installs everything. |
 | `LOCALES` | `en ka` | Space-separated languages kept under `/usr/share/locale`: each one and its variants (`en`, `en_GB`, `ka@...`), plus `locale.alias`. `all` keeps everything. |
-| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. |
+| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. The extra bundle `android` (Android apps, large, slow first build) is only installed when you list it; see below. |
 | `ZRAM_PERCENT` | `50` | Compressed swap in RAM (zram), sized at this percent of RAM, zstd, swap priority 100. Installs `systemd-zram-generator`, writes `/etc/systemd/zram-generator.conf` and sets `vm.swappiness=100` in `/etc/sysctl.d/99-revive-zram.conf`. `0` adds none of these. |
 
 Why `ZRAM_PERCENT`: the Mi A2 has 4 GB of RAM and no swap. A compile plus Firefox filled it; with
@@ -120,6 +120,27 @@ App bundles and their packages:
 | `editor` | `gnome-text-editor` |
 | `viewer` | `loupe` |
 | `files` | `portfolio-filemanager` |
+| `android` | The Android Translation Layer (runs Android APKs), built from source, plus the Debian libraries it needs. Not in the default `APPS`. |
+
+`android` lets Android apps run natively on revive (no container, no Google services); see
+[docs/ANDROID-APPS.md](docs/ANDROID-APPS.md) for what works. It costs about 190 MB compressed
+(`atl-stage.tar.gz`; 240 files) plus its runtime packages. The first build takes several hours: it
+compiles ART and the Android libraries natively for arm64, which under qemu on a PC is slow, and
+cannot be done on the phone (4 GB of RAM). Enable it with `APPS="firefox calls ... android"` (add it
+to the other bundles you want; it is not implied by them). The build is split in two:
+
+- The host side runs `tools/atl` (`docker build --platform linux/arm64 -t revive-atl tools/atl`, then
+  `docker run` of that image) when `out/atl/atl-stage.tar.gz` is missing or `out/atl/versions.txt`
+  does not match the commits pinned in `tools/atl/build-atl.sh`. It writes `out/atl/atl-stage.tar.gz`,
+  `out/atl/runtime-packages.txt` (Debian packages the staged files need, derived with `ldd` and `dpkg -S`)
+  and `out/atl/versions.txt`.
+- The image build then installs the packages from `runtime-packages.txt` and extracts the stage into the rootfs.
+
+Caches: the Docker volume `revive-atl-work` (sources, build trees, finished-component markers; an
+interrupted build resumes there) and `out/atl/`. To rebuild, delete `out/atl`: the next build runs
+`tools/atl` again and reuses the finished components in the volume. When any pin changed, the stage
+is started over and every component is rebuilt against the new ones (incrementally, from the build
+trees kept in the volume). For a clean rebuild from scratch also run `docker volume rm revive-atl-work`.
 
 Measured in the built image (`/work/xiaomi-jasmine/rootfs`, 1.8 GB, 698 packages):
 
@@ -213,6 +234,7 @@ keys on first boot.
 ```
 build.sh                 builds kernel, rootfs, initramfs and images for one device
 Dockerfile               the build environment
+tools/atl/               builds the Android Translation Layer for the `android` APPS bundle (docs/ANDROID-APPS.md)
 flash.sh                 updates a running phone over USB (reboot to fastboot, flash, boot)
 shell/                   revive-shell (Qt 6 / QML layer-shell client on phoc); ./shell/dev-deploy.sh builds it on a phone
 shell/system/            Revive.System, the device API (battery, display, power, keys, audio, ...)

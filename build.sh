@@ -11,6 +11,22 @@ SRC=$(cd "$(dirname "$0")" && pwd)
 if [ ! -f /.dockerenv ]; then
   export MSYS_NO_PATHCONV=1                                # Git Bash: don't rewrite /src, /work
   HOST_SRC=$(cd "$SRC" && (pwd -W 2>/dev/null || pwd))     # Git Bash: D:/... form for Docker
+  # APPS=android needs the Android Translation Layer stage (tools/atl). Same precedence as below:
+  # the environment, else device.conf (the default APPS has no android). The ATL build is native
+  # arm64 under qemu and takes hours the first time; it is skipped while out/atl matches the pins.
+  if [ -n "${APPS+x}" ]; then HOST_APPS=$APPS; else HOST_APPS=$(. "$SRC/devices/$DEVICE/device.conf"; printf %s "${APPS-}"); fi
+  case " $HOST_APPS " in
+    *" android "*)
+      ATL=$SRC/out/atl
+      atl_pins() { tr -d '\r' < "$SRC/tools/atl/build-atl.sh" | awk '$1=="get" && NF==4 {print $2, $4}'; }
+      if [ ! -f "$ATL/atl-stage.tar.gz" ] || [ ! -s "$ATL/runtime-packages.txt" ] || [ ! -f "$ATL/versions.txt" ] \
+         || [ "$(tr -d '\r' < "$ATL/versions.txt" | awk '{print $1, $2}')" != "$(atl_pins)" ]; then
+        echo "== Android Translation Layer (tools/atl; the first build takes hours)"
+        mkdir -p "$ATL"; rm -f "$ATL/atl-stage.tar.gz" "$ATL/runtime-packages.txt" "$ATL/versions.txt"
+        docker build --platform linux/arm64 -t revive-atl "$HOST_SRC/tools/atl"
+        docker run --rm --platform linux/arm64 -v revive-atl-work:/work -v "$HOST_SRC/out/atl:/out" revive-atl
+      fi ;;
+  esac
   docker build -t linuxphone-build "$HOST_SRC"
   exec docker run --rm --privileged \
     -v "$HOST_SRC:/src" -v linuxphone-work:/work \
@@ -45,7 +61,7 @@ case " $LOCALES " in
     done ;;
 esac
 # Each APPS bundle is exactly these packages; core packages stay in the --include list.
-APP_PKGS=""; FIREFOX_STEP=""
+APP_PKGS=""; FIREFOX_STEP=""; ANDROID_HOOK=()
 for a in $APPS; do
   case $a in
     firefox)
@@ -59,7 +75,14 @@ for a in $APPS; do
     editor) APP_PKGS+=,gnome-text-editor ;;
     viewer) APP_PKGS+=,loupe ;;
     files) APP_PKGS+=,portfolio-filemanager ;;
-    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files)" >&2; exit 1 ;;
+    android)
+      # Android Translation Layer, built on the host by tools/atl (see the host block above).
+      [ -f "$SRC/out/atl/atl-stage.tar.gz" ] && [ -s "$SRC/out/atl/runtime-packages.txt" ] \
+        || { echo "android: out/atl/{atl-stage.tar.gz,runtime-packages.txt} missing" >&2; exit 1; }
+      APP_PKGS+=,$(grep -v '^$' "$SRC/out/atl/runtime-packages.txt" | paste -sd,)
+      ANDROID_HOOK=(--customize-hook="tar -C \"\$1\" --no-same-owner --no-overwrite-dir -xzf \"$SRC/out/atl/atl-stage.tar.gz\" \
+        && chroot \"\$1\" ldconfig") ;;
+    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files android)" >&2; exit 1 ;;
   esac
 done
 # Compressed swap in RAM (ZRAM_PERCENT): the package, its generator config and the sysctl are added together.
@@ -105,6 +128,7 @@ mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free
   --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,wlr-randr${ZRAM_PKG}${APP_PKGS}${PACKAGES:+,$PACKAGES} \
   --customize-hook="for o in $SRC/rootfs $D/rootfs; do [ ! -d \$o ] || cp -r --no-preserve=mode,ownership \$o/. \"\$1\"/; done; chmod 755 \"\$1\"/usr/local/*bin/*" \
   "${ZRAM_HOOK[@]}" \
+  "${ANDROID_HOOK[@]}" \
   --customize-hook='printf "revive (built %s) \\\\l\\n\\n" "$(date -u "+%F %H:%M UTC")" > "$1/etc/issue"' \
   --customize-hook="chroot \"\$1\" sh -ec '
       groupadd -f netdev  # minbase has no netdev group
