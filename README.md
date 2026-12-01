@@ -96,7 +96,7 @@ the environment wins. The build log prints the chosen values (`== build options:
 |---|---|---|
 | `SLIM_DOCS` | `1` | Do not install `/usr/share/doc`, `man`, `info` and `help`. `/usr/share/doc/*/copyright` stays, for license compliance. `0` installs everything. |
 | `LOCALES` | `en ka` | Space-separated languages kept under `/usr/share/locale`: each one and its variants (`en`, `en_GB`, `ka@...`), plus `locale.alias`. `all` keeps everything. |
-| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. The extra bundle `android` (Android apps, large, slow first build) is only installed when you list it; see below. |
+| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. The extra bundles `android` (Android apps, large, slow first build) and `dotnet` (shared .NET runtime for MAUI apps, 35 MB download) are only installed when you list them; see below. |
 | `ZRAM_PERCENT` | `50` | Compressed swap in RAM (zram), sized at this percent of RAM, zstd, swap priority 100. Installs `systemd-zram-generator`, writes `/etc/systemd/zram-generator.conf` and sets `vm.swappiness=100` in `/etc/sysctl.d/99-revive-zram.conf`. `0` adds none of these. |
 
 Why `ZRAM_PERCENT`: the Mi A2 has 4 GB of RAM and no swap. A compile plus Firefox filled it; with
@@ -121,6 +121,7 @@ App bundles and their packages:
 | `viewer` | `loupe` |
 | `files` | `portfolio-filemanager` |
 | `android` | The Android Translation Layer (runs Android APKs), built from source, plus the Debian libraries it needs. Not in the default `APPS`. |
+| `dotnet` | The pinned shared .NET 11.0.0 runtime (linux-arm64) in `/usr/lib/dotnet`, plus `libssl3t64`, `zlib1g`, `libstdc++6`. Not in the default `APPS`. |
 
 `android` lets Android apps run natively on revive (no container, no Google services); see
 [docs/ANDROID-APPS.md](docs/ANDROID-APPS.md) for what works. revive applies local ATL patches from
@@ -145,6 +146,21 @@ interrupted build resumes there) and `out/atl/`. To rebuild, delete `out/atl`: t
 `tools/atl` again and reuses the finished components in the volume. When any pin changed, the stage
 is started over and every component is rebuilt against the new ones (incrementally, from the build
 trees kept in the volume). For a clean rebuild from scratch also run `docker volume rm revive-atl-work`.
+
+`dotnet` installs the shared .NET runtime, so .NET MAUI apps (OpenMaui, MAUI's Linux backend) can be
+published framework-dependent: 48 MB instead of 135 MB self-contained. See
+[docs/PORTING-MAUI.md](docs/PORTING-MAUI.md) for how to port and install such an app. It is not in the
+default `APPS`; enable it with `APPS="firefox calls ... dotnet"`.
+
+- Size: a 35 MB download (35,716,289 bytes), 87 MB on disk in `/usr/lib/dotnet`.
+- Pinned version: .NET runtime 11.0.0, linux-arm64 (`DOTNET_RUNTIME_URL` and `DOTNET_RUNTIME_SHA512` at the top of the bundle code in `build.sh`).
+  The build downloads it with `curl` inside the build container, checks it with `sha512sum -c` and stops on a mismatch.
+- Installed as: `/usr/lib/dotnet` (root-owned), `/usr/bin/dotnet` symlink, and `/etc/dotnet/install_location`
+  (`/usr/lib/dotnet`), so framework-dependent apps start without `DOTNET_ROOT`.
+- Native dependencies: `libssl3t64`, `zlib1g` and `libstdc++6` are listed with the bundle; libicu already comes with Qt, and the build fails if it is ever absent.
+- To bump: take the new linux-arm64 runtime URL and its sha512 from
+  [releases.json](https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json) and replace both
+  variables in `build.sh`. The runtime is cached on the `linuxphone-work` volume and re-checked against the pinned sha512 every build.
 
 Measured in the built image (`/work/xiaomi-jasmine/rootfs`, 1.8 GB, 698 packages):
 

@@ -67,8 +67,13 @@ case " $LOCALES " in
       for g in "$l" "${l}_*" "${l}@*"; do DPKGOPTS+=("--dpkgopt=path-include=/usr/share/locale/$g/*"); done
     done ;;
 esac
+# Pinned shared .NET runtime for the optional `dotnet` bundle (framework-dependent MAUI apps, docs/PORTING-MAUI.md).
+# To bump: take the new linux-arm64 runtime URL and sha512 from
+# https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json
+DOTNET_RUNTIME_URL=https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.0/dotnet-runtime-11.0.0-linux-arm64.tar.gz
+DOTNET_RUNTIME_SHA512=b624e647c72e8f62a0d186aa96aad1b113732e8c39f010be6f95ec026feb2633187e33f24c3af5168daaa1d9b4bb0bb9c396f6d172d18660b9673bb507fa9f45
 # Each APPS bundle is exactly these packages; core packages stay in the --include list.
-APP_PKGS=""; FIREFOX_STEP=""; ANDROID_HOOK=()
+APP_PKGS=""; FIREFOX_STEP=""; ANDROID_HOOK=(); DOTNET_HOOK=()
 for a in $APPS; do
   case $a in
     firefox)
@@ -89,7 +94,24 @@ for a in $APPS; do
       APP_PKGS+=,$(grep -v '^$' "$SRC/out/atl/runtime-packages.txt" | paste -sd,)
       ANDROID_HOOK=(--customize-hook="tar -C \"\$1\" --no-same-owner --no-overwrite-dir -xzf \"$SRC/out/atl/atl-stage.tar.gz\" \
         && chroot \"\$1\" ldconfig") ;;
-    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files android)" >&2; exit 1 ;;
+    dotnet)
+      # Shared .NET runtime in /usr/lib/dotnet. The download is cached on the /work volume and
+      # checked against the pinned sha512 every build; a mismatch stops the build.
+      DOTNET_TGZ=/work/${DOTNET_RUNTIME_URL##*/}
+      if ! { [ -f "$DOTNET_TGZ" ] && echo "$DOTNET_RUNTIME_SHA512  $DOTNET_TGZ" | sha512sum -c --quiet -; } 2>/dev/null; then
+        curl -fsSL "$DOTNET_RUNTIME_URL" -o "$DOTNET_TGZ"
+        echo "$DOTNET_RUNTIME_SHA512  $DOTNET_TGZ" | sha512sum -c --quiet - \
+          || { rm -f "$DOTNET_TGZ"; echo "dotnet: sha512 mismatch for $DOTNET_RUNTIME_URL" >&2; exit 1; }
+      fi
+      # Native deps of the runtime. libicu comes in through Qt (libqt6core6t64), so it is not named here
+      # (its package name changes with every ICU release); the hook fails the build if it is ever missing.
+      APP_PKGS+=,libssl3t64,zlib1g,libstdc++6
+      DOTNET_HOOK=(--customize-hook="mkdir -p \"\$1/usr/lib/dotnet\" \"\$1/etc/dotnet\" \
+        && tar -xzf \"$DOTNET_TGZ\" -C \"\$1/usr/lib/dotnet\" --no-same-owner \
+        && ln -sfn /usr/lib/dotnet/dotnet \"\$1/usr/bin/dotnet\" \
+        && printf '/usr/lib/dotnet\n' > \"\$1/etc/dotnet/install_location\" \
+        && { ls \"\$1\"/usr/lib/*/libicuuc.so.* >/dev/null 2>&1 || { echo 'dotnet: libicu missing from the image' >&2; exit 1; }; }") ;;
+    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files android dotnet)" >&2; exit 1 ;;
   esac
 done
 # Compressed swap in RAM (ZRAM_PERCENT): the package, its generator config and the sysctl are added together.
@@ -136,6 +158,7 @@ mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free
   --customize-hook="for o in $SRC/rootfs $D/rootfs; do [ ! -d \$o ] || cp -r --no-preserve=mode,ownership \$o/. \"\$1\"/; done; chmod 755 \"\$1\"/usr/local/*bin/*" \
   "${ZRAM_HOOK[@]}" \
   "${ANDROID_HOOK[@]}" \
+  "${DOTNET_HOOK[@]}" \
   --customize-hook='printf "revive (built %s) \\\\l\\n\\n" "$(date -u "+%F %H:%M UTC")" > "$1/etc/issue"' \
   --customize-hook="chroot \"\$1\" sh -ec '
       groupadd -f netdev  # minbase has no netdev group
