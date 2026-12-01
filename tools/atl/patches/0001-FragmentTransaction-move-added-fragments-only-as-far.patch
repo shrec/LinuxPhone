@@ -1,0 +1,145 @@
+From 85f53145f44cea67e2bf4481703cb5ce18e57ecf Mon Sep 17 00:00:00 2001
+From: vano <vano@users.noreply.gitlab.com>
+Date: Tue, 1 Dec 2026 21:38:44 +0400
+Subject: [PATCH] FragmentTransaction: move added fragments only as far as the
+ activity
+
+addFragment() ran a fragment's whole lifecycle (up to onResume()) as soon
+as the transaction was committed, whatever state the activity was in.
+
+androidx's ReportFragment reports the activity's lifecycle from its own
+callbacks, and androidx.core's ComponentActivity adds it from onCreate().
+Its onActivityCreated()/onStart()/onResume() then moved the activity's
+LifecycleRegistry to RESUMED while onCreate() was still running, and
+androidx.activity's ComponentActivity.onCreate() (activity 1.1.0,
+savedstate 1.0.0) fails right after in SavedStateRegistryController
+.performRestore(): "Restarter must be created only during owner's
+initialization stage".
+
+Track how far the activity is, like AOSP's FragmentManager state, and move
+a newly added fragment only that far. A fragment added during onCreate()
+gets its view and onActivityCreated() once onCreate() has returned (in
+dispatchActivityPostCreated(), as AOSP's performCreate() does), and
+onStart()/onResume() from the activity's own lifecycle methods.
+
+Tested on arm64 (Xiaomi Mi A2, revive) with atl_test_apks:
+views_widgets_samples_flower_finder.apk aborted with the exception above
+and now starts and shows its list (with --sdk-int 24, as its images are
+only in drawable-v24); org.happysanta.gd_29.apk and compose_demo_app.apk
+still run.
+---
+ src/api-impl/android/app/Activity.java        | 17 +++++++++++++++
+ .../android/app/FragmentTransaction.java      | 21 ++++++++++++++++---
+ 2 files changed, 35 insertions(+), 3 deletions(-)
+
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+index 9c7d4b8e..b9f966dc 100644
+--- a/src/api-impl/android/app/Activity.java
++++ b/src/api-impl/android/app/Activity.java
+@@ -53,6 +53,13 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	private boolean paused = false;
+ 	private CharSequence title = null;
+ 	List<Fragment> fragments = new ArrayList<>();
++	/* how far a newly added fragment may be moved, like the state of AOSP's FragmentManager */
++	static final int FRAGMENTS_INITIALIZING = 0;
++	static final int FRAGMENTS_CREATED = 1;
++	static final int FRAGMENTS_ACTIVITY_CREATED = 2;
++	static final int FRAGMENTS_STARTED = 3;
++	static final int FRAGMENTS_RESUMED = 4;
++	int fragmentState = FRAGMENTS_INITIALIZING;
+ 	boolean destroyed = false;
+ 	private boolean finishing = false;
+ 
+@@ -149,6 +156,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	@Export
+ 	protected void onCreate(Bundle savedInstanceState) {
+ 		Slog.i(TAG, "- onCreate - yay!");
++		fragmentState = FRAGMENTS_CREATED;
+ 
+ 		for (Fragment fragment : fragments) {
+ 			fragment.onCreate(savedInstanceState);
+@@ -171,6 +179,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		for (Fragment fragment : fragments) {
+ 			fragment.onStart();
+ 		}
++		fragmentState = FRAGMENTS_STARTED;
+ 
+ 		return;
+ 	}
+@@ -188,6 +197,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		for (Fragment fragment : fragments) {
+ 			fragment.onResume();
+ 		}
++		fragmentState = FRAGMENTS_RESUMED;
+ 
+ 		paused = false;
+ 		return;
+@@ -206,6 +216,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		for (Fragment fragment : fragments) {
+ 			fragment.onPause();
+ 		}
++		fragmentState = FRAGMENTS_STARTED;
+ 
+ 		paused = true;
+ 		return;
+@@ -218,6 +229,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		for (Fragment fragment : fragments) {
+ 			fragment.onStop();
+ 		}
++		fragmentState = FRAGMENTS_ACTIVITY_CREATED;
+ 
+ 		return;
+ 	}
+@@ -618,6 +630,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	/* called from native code around the lifecycle methods, like the ones in AOSP's Activity */
+ 	@Export
+ 	private void dispatchActivityPostCreated() {
++		/* like AOSP's performCreate(): fragments added in onCreate() get their view and
++		 * onActivityCreated() only once onCreate() has returned */
++		fragmentState = FRAGMENTS_ACTIVITY_CREATED;
++		for (Fragment fragment : new ArrayList<>(fragments))
++			FragmentTransaction.activityCreated(this, fragment);
+ 		for (Application.ActivityLifecycleCallbacks callback : getLifecycleCallbacks())
+ 			callback.onActivityPostCreated(this, null);
+ 	}
+diff --git a/src/api-impl/android/app/FragmentTransaction.java b/src/api-impl/android/app/FragmentTransaction.java
+index 7bc1457a..6eb8f7bd 100644
+--- a/src/api-impl/android/app/FragmentTransaction.java
++++ b/src/api-impl/android/app/FragmentTransaction.java
+@@ -72,7 +72,24 @@ public class FragmentTransaction {
+ 		if (!activity.fragments.contains(fragment))
+ 			activity.fragments.add(fragment);
+ 		fragment.onAttach(activity);
+-		fragment.onCreate(null);
++		/* Move the fragment only as far as the activity is. Running the whole lifecycle right away
++		 * breaks fragments that report the activity's lifecycle: androidx's ReportFragment, added
++		 * from ComponentActivity.onCreate(), would mark the activity RESUMED before its onCreate()
++		 * has returned ("Restarter must be created only during owner's initialization stage").
++		 * The rest follows from the activity's own lifecycle methods. */
++		if (activity.fragmentState >= Activity.FRAGMENTS_CREATED) // else Activity.onCreate() does it
++			fragment.onCreate(null);
++		if (activity.fragmentState >= Activity.FRAGMENTS_ACTIVITY_CREATED)
++			activityCreated(activity, fragment);
++		if (activity.fragmentState >= Activity.FRAGMENTS_STARTED)
++			fragment.onStart();
++		if (activity.fragmentState >= Activity.FRAGMENTS_RESUMED)
++			fragment.onResume();
++	}
++
++	/* the steps that need the activity's views */
++	static void activityCreated(Activity activity, Fragment fragment) {
++		int containerViewId = fragment.containerViewId;
+ 		ViewGroup container = containerViewId != 0 ? (ViewGroup)activity.findViewById(containerViewId) : null;
+ 		fragment.view = fragment.onCreateView(activity.getLayoutInflater(), container, null);
+ 		if (fragment.view != null && container != null) {
+@@ -81,7 +98,5 @@ public class FragmentTransaction {
+ 		}
+ 		fragment.onViewCreated(fragment.view, null);
+ 		fragment.onActivityCreated(null);
+-		fragment.onStart();
+-		fragment.onResume();
+ 	}
+ }
+-- 
+2.45.2.windows.1
+
