@@ -88,7 +88,7 @@ Later builds reuse the `linuxphone-work` Docker volume.
 
 ### Build options
 
-Three options make the Debian system lighter. Set them in the environment
+Four options tune the Debian system. Set them in the environment
 (`SLIM_DOCS=0 APPS="firefox calls" ./build.sh xiaomi-jasmine`) or in `devices/<name>/device.conf`;
 the environment wins. The build log prints the chosen values (`== build options: ...`).
 
@@ -97,6 +97,15 @@ the environment wins. The build log prints the chosen values (`== build options:
 | `SLIM_DOCS` | `1` | Do not install `/usr/share/doc`, `man`, `info` and `help`. `/usr/share/doc/*/copyright` stays, for license compliance. `0` installs everything. |
 | `LOCALES` | `en ka` | Space-separated languages kept under `/usr/share/locale`: each one and its variants (`en`, `en_GB`, `ka@...`), plus `locale.alias`. `all` keeps everything. |
 | `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. |
+| `ZRAM_PERCENT` | `50` | Compressed swap in RAM (zram), sized at this percent of RAM, zstd, swap priority 100. Installs `systemd-zram-generator`, writes `/etc/systemd/zram-generator.conf` and sets `vm.swappiness=100` in `/etc/sysctl.d/99-revive-zram.conf`. `0` adds none of these. |
+
+Why `ZRAM_PERCENT`: the Mi A2 has 4 GB of RAM and no swap. A compile plus Firefox filled it; with
+nothing to page out, the kernel thrashed the page cache and the phone froze, SSH silent for minutes.
+With zram, cold pages are compressed in RAM, so memory pressure slows the phone down instead of
+freezing it. Trade-off: compression costs CPU time, and the compressed pages still occupy RAM
+(zstd typically gives about 2-3x), so it stretches memory but is no replacement for it. `0` skips it.
+The kernel needs `CONFIG_ZRAM` and zstd support (`CONFIG_ZRAM_BACKEND_ZSTD`, `CONFIG_CRYPTO_ZSTD`) in
+`devices/<name>/kernel.config` or the defconfig; verify on the phone with `swapon --show` and `zramctl`.
 
 App bundles and their packages:
 

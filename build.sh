@@ -14,18 +14,20 @@ if [ ! -f /.dockerenv ]; then
   docker build -t linuxphone-build "$HOST_SRC"
   exec docker run --rm --privileged \
     -v "$HOST_SRC:/src" -v linuxphone-work:/work \
-    -e SLIM_DOCS -e LOCALES -e APPS \
+    -e SLIM_DOCS -e LOCALES -e APPS -e ZRAM_PERCENT \
     linuxphone-build /src/build.sh "$DEVICE"
 fi
 
 # Build options (README "Build options"): the environment beats device.conf, which beats the default.
-for v in SLIM_DOCS LOCALES APPS; do [ -z "${!v+x}" ] || printf -v "ENV_$v" %s "${!v}"; done
+for v in SLIM_DOCS LOCALES APPS ZRAM_PERCENT; do [ -z "${!v+x}" ] || printf -v "ENV_$v" %s "${!v}"; done
 . "$SRC/devices/$DEVICE/device.conf"
-for v in SLIM_DOCS LOCALES APPS; do e=ENV_$v; [ -z "${!e+x}" ] || printf -v "$v" %s "${!e}"; done
+for v in SLIM_DOCS LOCALES APPS ZRAM_PERCENT; do e=ENV_$v; [ -z "${!e+x}" ] || printf -v "$v" %s "${!e}"; done
 SLIM_DOCS=${SLIM_DOCS:-1}
 LOCALES=${LOCALES:-en ka}
 APPS=${APPS-firefox calls chats contacts calculator clocks editor viewer files}   # APPS="" = minimal image
-echo "== build options: SLIM_DOCS=$SLIM_DOCS LOCALES='$LOCALES' APPS='$APPS'"
+ZRAM_PERCENT=${ZRAM_PERCENT:-50}                                                   # 0 = no zram swap
+[[ $ZRAM_PERCENT =~ ^[0-9]+$ ]] || { echo "bad ZRAM_PERCENT: $ZRAM_PERCENT (a number, 0 = off)" >&2; exit 1; }
+echo "== build options: SLIM_DOCS=$SLIM_DOCS LOCALES='$LOCALES' APPS='$APPS' ZRAM_PERCENT=$ZRAM_PERCENT"
 # dpkg path filters go to mmdebstrap --dpkgopt, so they also stay in the image's /etc/dpkg/dpkg.cfg.d.
 # Later rules win: each path-include comes after the path-exclude it carves out of.
 DPKGOPTS=()
@@ -60,6 +62,14 @@ for a in $APPS; do
     *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files)" >&2; exit 1 ;;
   esac
 done
+# Compressed swap in RAM (ZRAM_PERCENT): the package, its generator config and the sysctl are added together.
+ZRAM_PKG=""; ZRAM_HOOK=()
+if [ "$ZRAM_PERCENT" -gt 0 ]; then
+  ZRAM_PKG=,systemd-zram-generator
+  ZRAM_HOOK=(--customize-hook="mkdir -p \"\$1/etc/systemd\" \"\$1/etc/sysctl.d\"
+    printf '[zram0]\nzram-size = ram * $ZRAM_PERCENT / 100\ncompression-algorithm = zstd\nswap-priority = 100\n' > \"\$1/etc/systemd/zram-generator.conf\"
+    printf 'vm.swappiness=100\n' > \"\$1/etc/sysctl.d/99-revive-zram.conf\"")
+fi
 W=/work/$DEVICE; OUT=$SRC/out/$DEVICE; K=/work/linux-$KERNEL_TAG; D=$SRC/devices/$DEVICE
 mkdir -p "$W" "$OUT"
 KMAKE=(make -C "$K" O="$W/kbuild" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)")
@@ -92,8 +102,9 @@ echo "== rootfs (Debian forky arm64)"
 R=$W/rootfs; rm -rf "$R"
 # Files: the OS-wide overlay, then the device's own (devices/<name>/rootfs) on top.
 mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free-firmware "${DPKGOPTS[@]}" \
-  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,wlr-randr${APP_PKGS}${PACKAGES:+,$PACKAGES} \
+  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,wlr-randr${ZRAM_PKG}${APP_PKGS}${PACKAGES:+,$PACKAGES} \
   --customize-hook="for o in $SRC/rootfs $D/rootfs; do [ ! -d \$o ] || cp -r --no-preserve=mode,ownership \$o/. \"\$1\"/; done; chmod 755 \"\$1\"/usr/local/*bin/*" \
+  "${ZRAM_HOOK[@]}" \
   --customize-hook='printf "revive (built %s) \\\\l\\n\\n" "$(date -u "+%F %H:%M UTC")" > "$1/etc/issue"' \
   --customize-hook="chroot \"\$1\" sh -ec '
       groupadd -f netdev  # minbase has no netdev group
