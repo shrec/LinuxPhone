@@ -59,10 +59,12 @@ firmware, device-specific camera drivers, power and sleep management, and vendor
 
 ## App Market
 
-One catalog, four kinds of apps:
+One catalog, these kinds of apps:
 
 - **Native Linux**: arm64 Debian packages, as they are today.
 - **Mobile native**: apps built with the revive SDK.
+- **.NET MAUI apps**: through OpenMaui, MAUI's Linux backend (docs/PORTING-MAUI.md).
+- **Android apps**: APKs through the Android Translation Layer (docs/ANDROID-APPS.md).
 - **Web apps**: PWAs.
 - **Sandboxed apps**: isolated execution.
 
@@ -70,6 +72,30 @@ Before an app is installed, the market shows what it asks for: network, camera, 
 location, contacts and files. A per-app firewall controls each app's network traffic. Turning
 telemetry off is not enough for privacy: apps need real isolation, signed packages and secure
 updates.
+
+### A market without a center (owner direction, 2026-12-02)
+
+revive should reflect the idea behind Satoshi Nakamoto's Bitcoin: a system that serves its users,
+protects their privacy and needs no one's permission. The App Market follows from that. It is
+decentralized and runs on ratings and trust, not on any company's or project's server. Nobody can
+take an app down for everyone, and nobody sits in the middle of a sale.
+
+The shape this points to (a direction, nothing of it is built yet):
+
+- **Identity is a key, not an account.** A developer is a signing key; an app is that key plus a
+  package name. Users rate with their own keys and need no account either.
+- **Verify, don't trust.** Every package is signed by its developer and addressed by its hash, so it
+  can come from any mirror. Independent builders publish signed reproducible-build results ("I built
+  this source and got this hash"), so the binary can be checked against the source.
+- **The catalog is signed messages, not a database.** Releases, ratings and build results are signed
+  events spread over many independent relays; anyone can run one. Nostr already works this way and is
+  the first candidate to build on (Zapstore publishes app releases on it).
+- **Trust is personal.** A rating counts by who gave it: the user's own trusted keys first, then the
+  keys they trust (a web of trust), instead of a single global score that fake accounts can buy.
+- **Paying a developer goes straight to the developer** (for example over Bitcoin Lightning), with
+  no store commission.
+- **Private by default.** Browsing and installing send nothing about the user to anyone beyond the
+  relays and mirrors asked; fetching over Tor is an option.
 
 ## The phone as a computer
 
