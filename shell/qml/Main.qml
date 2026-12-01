@@ -179,6 +179,7 @@ QtObject {
             anchors.fill: parent
             progress: root.shade
             open: root.shadeMapped
+            locked: root.locked
             onCloseRequested: root.settleShade(false)
             onDragStarted: root.dragShadeStart()
             onDragMoved: (dy) => root.dragShadeMove(dy)
@@ -266,6 +267,36 @@ QtObject {
     property Connections volumeEvents: Connections {
         target: Audio
         function onVolumeUpdated() { volumeOsd.show() }
+    }
+
+    // Notification banner: an overlay near the top, mapped only while a notification is shown (so a
+    // hidden banner takes no input) and never while the screen is off. It sits below the status bar and
+    // above the lock screen; on the lock screen it is shorter (app name and summary only).
+    property Window bannerWindow: Window {
+        height: root.locked ? 60 : 92
+        color: "transparent"
+        LayerShell.Window.layer: LayerShell.Window.LayerOverlay
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
+        LayerShell.Window.exclusionZone: -1
+        LayerShell.Window.margins.top: 34  // below the status bar
+        LayerShell.Window.margins.left: 8
+        LayerShell.Window.margins.right: 8
+        visible: notificationBanner.shown && Display.screenOn
+
+        NotificationBanner {
+            id: notificationBanner
+            anchors.fill: parent
+            locked: root.locked
+        }
+    }
+
+    // Policy: every new or replaced notification pops the banner. Notifications (Revive.System) owns
+    // org.freedesktop.Notifications on the session bus and holds the list; naming it here is what creates
+    // the singleton at start-up, so the shell takes the bus name when it starts.
+    property Connections notificationEvents: Connections {
+        target: Notifications
+        function onPosted(id) { notificationBanner.show(id) }
     }
 
     // Policy: auto-rotation. Orientation only reports how the phone is held and Display turns the

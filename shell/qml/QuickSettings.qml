@@ -12,6 +12,9 @@ Item {
     property real progress: 0
     // The window is mapped (dragging, animating or open): the model polls every 10 s meanwhile.
     property bool open: false
+    // The lock screen is up (the shade can be pulled down over it): notifications show app name and
+    // summary only and a tap does not run their default action.
+    property bool locked: false
     // Network whose passphrase is being asked for (object path), and what was typed so far. They live
     // here, not in the delegate, so a rebuilt list does not lose them.
     property string askPath: ""
@@ -143,14 +146,133 @@ Item {
             Item {
                 id: content
                 width: body.width
-                height: tilesBox.height + brightnessRow.height + volumeRow.height + chipRow.height + scanRow.height + info.height
+                height: notifBox.height + tilesBox.height + brightnessRow.height + volumeRow.height + chipRow.height + scanRow.height + info.height
                         + list.height + powerBox.height
+
+        // Notifications (the Notifications singleton), newest first, above the tiles; the section is
+        // hidden while there are none. Tap = the notification's default action (not on the lock screen:
+        // it must not open an app from a locked phone, and the body is hidden there too), cross = dismiss,
+        // "clear all" dismisses everything.
+        Item {
+            id: notifBox
+            anchors { top: parent.top; left: parent.left; right: parent.right }
+            visible: Notifications.count > 0
+            height: visible ? notifHeader.height + notifList.height + 6 : 0
+
+            Item {
+                id: notifHeader
+                anchors { top: parent.top; left: parent.left; right: parent.right }
+                height: 40
+
+                Text {
+                    anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+                    text: qsTr("notifications"); color: Theme.accent
+                    font { family: Theme.mono; pixelSize: 14; bold: true }
+                }
+
+                Rectangle {
+                    anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    width: clearLabel.width + 24; height: 32
+                    color: "transparent"
+                    border { width: 1; color: Theme.accent }
+                    Text {
+                        id: clearLabel
+                        anchors.centerIn: parent
+                        text: qsTr("clear all"); color: Theme.accent
+                        font { family: Theme.mono; pixelSize: 13 }
+                    }
+                    TapHandler { onTapped: Notifications.clearAll() }
+                }
+            }
+
+            Column {
+                id: notifList
+                anchors { top: notifHeader.bottom; left: parent.left; right: parent.right }
+
+                Repeater {
+                    model: Notifications.model
+
+                    delegate: Item {
+                        id: nrow
+                        required property int notifId
+                        required property string appName
+                        required property string summary
+                        required property string body
+                        required property bool hasDefault
+                        required property int urgency
+
+                        width: notifList.width
+                        height: nText.implicitHeight + 16
+
+                        Rectangle {
+                            id: nTap
+                            anchors { left: parent.left; right: nCross.left; top: parent.top; bottom: parent.bottom }
+                            color: "transparent"
+                            TapHandler {
+                                onTapped: {
+                                    if (!shade.locked && nrow.hasDefault && Notifications.invokeDefault(nrow.notifId))
+                                        shade.closeRequested()
+                                }
+                            }
+                        }
+
+                        Column {
+                            id: nText
+                            anchors { left: parent.left; right: nCross.left; leftMargin: 12; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                            spacing: 2
+                            Text {
+                                width: parent.width
+                                elide: Text.ElideRight
+                                text: nrow.appName
+                                color: nrow.urgency === 2 ? Theme.accent : Theme.dim
+                                font { family: Theme.mono; pixelSize: 11 }
+                            }
+                            Text {
+                                width: parent.width
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                                text: nrow.summary
+                                color: Theme.text
+                                font { family: Theme.mono; pixelSize: 13; bold: true }
+                            }
+                            Text {
+                                visible: !shade.locked && nrow.body !== ""
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                text: nrow.body
+                                color: Theme.dim
+                                font { family: Theme.mono; pixelSize: 12 }
+                            }
+                        }
+
+                        Item {
+                            id: nCross
+                            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                            width: 44
+                            Text {
+                                anchors.centerIn: parent
+                                text: "x"; color: Theme.dim
+                                font { family: Theme.mono; pixelSize: 16 }
+                            }
+                            TapHandler { onTapped: Notifications.dismiss(nrow.notifId) }
+                        }
+
+                        Rectangle {
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                            height: 1; color: Theme.dim; opacity: 0.25
+                        }
+                    }
+                }
+            }
+        }
 
         // Quick tiles. Only Wi-Fi for now; more tiles (brightness, Bluetooth, rotation) go next to it.
         // Under the tiles a read-only "mobile" line (Modem), shown while a modem exists.
         Item {
             id: tilesBox
-            anchors { top: parent.top; left: parent.left; right: parent.right }
+            anchors { top: notifBox.bottom; left: parent.left; right: parent.right }
             height: 76 + (mobileLine.visible ? mobileLine.height + 4 : 0)
 
             Row {

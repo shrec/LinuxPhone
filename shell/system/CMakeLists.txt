@@ -27,6 +27,8 @@ qt_add_qml_module(revive_system
             keysservice.h keysservice.cpp audioservice.h audioservice.cpp
             wifiservice.h wifiservice.cpp modemservice.h modemservice.cpp
             orientationservice.h orientationservice.cpp ambientlightservice.h ambientlightservice.cpp
-            sensorsservice.h sensorsservice.cpp)
+            sensorsservice.h sensorsservice.cpp
+            # The notifications server (org.freedesktop.Notifications); its model lives in revive_core.
+            notificationsservice.h notificationsservice.cpp)
 target_link_libraries(revive_system PUBLIC revive_system_core revive_system_linux Qt6::Qml)
 endif()

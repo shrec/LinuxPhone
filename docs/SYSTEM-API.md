@@ -27,7 +27,8 @@ QML                    Battery.percent, Display.percent, Wifi.bars, Modem.state 
 front class            BatteryService, SystemStatsService, DisplayService,  shell/system/*service.*
   |                    PowerService, KeysService, AudioService,
   |                    WifiService, ModemService, OrientationService,
-  |                    AmbientLightService, SensorsService
+  |                    AmbientLightService, SensorsService,
+  |                    NotificationsService (a D-Bus server, no backend; its model is NotificationModel in shell/src)
   |                    QML_SINGLETON, Q_PROPERTYs, timers, throttling, change detection
 backend interface      BatteryBackend, SystemStatsBackend, DisplayBackend,  shell/system/backend.h
   |                    PowerBackend, KeysBackend, AudioBackend,
@@ -163,6 +164,9 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `brightnessForLux(lux)` | backlight percent 1-100 for a lux value (`brightnessForLux` of `shell/src/autobrightness.h`) |
 | | `shouldChangeBrightness(current, target)` | true when the two percents differ by more than 5 points (smoothing threshold) |
 | `Sensors` | list model of the IIO devices | roles `name`, `kind`, `deviceState`, `source`, `channels`; `active`, `count`, `workingCount`, `refresh()`: see "Sensors (IIO) and the system dashboard" below |
+| `Notifications` | `model`, `count`, `serving` | the notification list (roles `notifId`, `appName`, `summary`, `body`, `icon`, `actions`, `urgency`, `expireTimeout`, `hasDefault`) and whether the shell owns `org.freedesktop.Notifications` |
+| | `invokeDefault(id)`, `dismiss(id)`, `clearAll()`, `entry(id)`, `bannerTimeoutMs(ms)` | tap / dismiss / clear all / one entry / banner time: see "Notifications" below |
+| | `posted(id)`, `closed(id, reason)` | signals: a notification arrived or was replaced / an entry was removed |
 
 Battery polls every 10 s, and at once when the charger's `online` flag changes (that flag is polled every
 2 s, which is cheap). SystemStats samples every 2 s, every second and with the per-core detail while the
@@ -349,6 +353,63 @@ meanwhile are summed and sent as one change afterwards.
 It is not called `Keys`: QtQuick's attached `Keys` wins that name in QML whatever the import order, so
 `Connections { target: Keys }` silently never fired (measured on the Mi A2).
 
+## Notifications
+
+`Notifications` makes revive-shell the notification server of the session: it owns `org.freedesktop.Notifications`
+at `/org/freedesktop/Notifications` on the **session bus** (Desktop Notifications Specification 1.2), so what
+Calls, Chats, Firefox or `notify-send` post ends up in the shell.
+
+```qml
+ListView { model: Notifications.model; delegate: Text { required property string summary; text: summary } }
+Connections { target: Notifications; function onPosted(id) { banner.show(id) } }
+Button { onClicked: Notifications.clearAll() }
+```
+
+| member | meaning |
+| --- | --- |
+| `model` | list model (`QAbstractItemModel*`, newest first, at most 50 entries, the oldest is dropped). Roles `notifId` (not `id`: a reserved word in QML), `appName`, `summary`, `body` (plain text), `icon` (`app_icon`, else the `image-path` hint), `actions` (the spec's flat key, label list), `urgency` (0 low, 1 normal, 2 critical), `expireTimeout` (ms as sent: -1 default, 0 never), `hasDefault` (an action with the key `default` exists) |
+| `count` | number of entries (`countChanged`) |
+| `serving` | the shell owns the bus name; `false` when another process had it (the model then stays empty) |
+| `invokeDefault(id)` | the tap: with a `default` action sends `ActionInvoked(id, "default")`, then closes the notification with reason 2 and returns true; without one it does nothing and returns false |
+| `dismiss(id)`, `clearAll()` | the user dismissed one / all: `NotificationClosed` with reason 2 for each |
+| `entry(id)` | one entry as a map with the role names as keys, empty when gone |
+| `bannerTimeoutMs(expireTimeout)` | how long the banner shows it: -1 gives 5000, 0 gives 0 (no auto-hide), a positive value as sent |
+| `posted(id)` | signal: a notification arrived or was replaced (the banner shows it) |
+| `closed(id, reason)` | signal: an entry left the list, for any reason |
+
+D-Bus side (`shell/system/notificationsservice.*`, QtDBus):
+
+| call | behaviour |
+| --- | --- |
+| `Notify(app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout) -> id` | new id above 0; a known `replaces_id` updates that entry in place (same id, same row) and the banner shows it again; an unknown one is a new notification. Markup in `body` is reduced to plain text (tags dropped, `<br>` becomes a line break, XML entities decoded once). The `urgency` hint (a byte) is read, the other hints are ignored |
+| `CloseNotification(id)` | closes the entry, `NotificationClosed(id, 3)`; an unknown id is not an error |
+| `GetCapabilities() -> as` | `body`, `actions`, `persistence` |
+| `GetServerInformation() -> (name, vendor, version, spec_version)` | `revive-shell`, `revive`, `0.1`, `1.2` |
+| signal `NotificationClosed(id, reason)` | 2 dismissed by the user (swipe up on the banner, the cross, clear all, a tap that ran the default action), 3 closed by `CloseNotification`, 4 dropped because the list was full. Reason 1 (expired) is never sent: the list keeps a notification until it is dismissed |
+| signal `ActionInvoked(id, action_key)` | only `default`, on a tap |
+
+The object is registered first and the name after it, without queueing. When another notification daemon
+already owns the name the shell logs one line (`notifications: org.freedesktop.Notifications is already owned
+by another process, staying passive`) and serves nothing; stop the other daemon and restart the shell.
+The singleton is created when `Main.qml` starts (it connects to `posted`), which is when the name is taken.
+
+The bookkeeping (ids, replacing, markup, cap, close reasons) is `NotificationModel` in `shell/src`
+(`revive_core`, Qt6::Core only), covered by `tst_notifications`.
+
+In the shell (`Main.qml`, `NotificationBanner.qml`, `QuickSettings.qml`):
+
+- **Banner.** A layer-shell overlay window below the status bar, mapped only while a notification is shown
+  (a hidden banner takes no input) and not while the screen is off. It shows app name, summary and body (2
+  lines) and hides itself after `bannerTimeoutMs(expireTimeout)`; hiding it does not remove the notification.
+  Tap: `invokeDefault` and the banner goes away. Swipe up (more than 40 px): `dismiss`.
+- **Lock screen.** While locked the banner and the quick settings list show only app name and summary, and a
+  tap only hides the banner or does nothing: a locked phone must not run an app's default action.
+- **Quick settings.** A section above the tiles (hidden while empty): one row per notification, tap = default
+  action (and the shade closes), the cross dismisses it, "clear all" dismisses everything.
+
+Test from a shell on the phone: `notify-send -a Chats "Anna" "hello <b>there</b>"`, or with a default action
+`gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify test 0 "" Summary Body "['default','Open']" "{}" -1`.
+
 ## Adding a capability
 
 Say `Backlight`. Four pieces, in this order:
@@ -388,6 +449,6 @@ without a display. The QML module itself (`revive_system`) is only built with th
 | capability | today |
 | --- | --- |
 | other sensors (proximity, magnetometer, gyroscope, ADCs) | `Sensors` lists and reads them (below); there is no dedicated singleton per sensor, the accelerometer is `Orientation`, the light sensor is `AmbientLight` |
-| notifications | not implemented yet |
+| notifications | done: `Notifications` serves `org.freedesktop.Notifications` (see "Notifications" above); no do-not-disturb, no inline reply, no notification sounds yet |
 | Bluetooth | only whether a controller exists (`SystemStats.bluetoothPresent`); no scanning, pairing or audio |
 | GPS | not implemented yet |

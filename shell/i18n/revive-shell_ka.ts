@@ -428,6 +428,14 @@
         <source>auto</source>
         <translation>ავტო</translation>
     </message>
+    <message>
+        <source>notifications</source>
+        <translation>შეტყობინებები</translation>
+    </message>
+    <message>
+        <source>clear all</source>
+        <translation>ყველას გასუფთავება</translation>
+    </message>
 </context>
 <context>
     <name>LockScreen</name>

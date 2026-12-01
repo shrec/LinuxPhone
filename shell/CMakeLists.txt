@@ -11,7 +11,8 @@ set(QT_QML_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml)
 qt_add_library(revive_core STATIC src/desktopentry.cpp src/desktopentry.h src/status.cpp src/status.h
     src/wifi.cpp src/wifi.h src/cellular.cpp src/cellular.h src/backlight.cpp src/backlight.h src/volume.cpp src/volume.h
     src/theme.cpp src/theme.h src/deviceprofile.cpp src/deviceprofile.h src/sysstats.cpp src/sysstats.h
-    src/orientation.cpp src/orientation.h src/autobrightness.cpp src/autobrightness.h src/iio.cpp src/iio.h)
+    src/orientation.cpp src/orientation.h src/autobrightness.cpp src/autobrightness.h src/iio.cpp src/iio.h
+    src/notificationmodel.cpp src/notificationmodel.h)
 target_include_directories(revive_core PUBLIC src)
 target_link_libraries(revive_core PUBLIC Qt6::Core)  # Core only: tests must run without a window system
 
@@ -55,6 +56,9 @@ add_test(NAME autobrightness COMMAND tst_autobrightness)
 qt_add_executable(tst_iio tests/tst_iio.cpp)
 target_link_libraries(tst_iio PRIVATE revive_core Qt6::Test)
 add_test(NAME iio COMMAND tst_iio)
+qt_add_executable(tst_notifications tests/tst_notifications.cpp)
+target_link_libraries(tst_notifications PRIVATE revive_core Qt6::Test)
+add_test(NAME notifications COMMAND tst_notifications)
 
 if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS WaylandClient DBus LinguistTools)
@@ -65,7 +69,8 @@ set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(revive-shell
     URI Revive.Shell
     VERSION 1.0
-    QML_FILES qml/Main.qml qml/Theme.qml qml/StatusBar.qml qml/QuickSettings.qml qml/WifiIcon.qml qml/CellularIcon.qml qml/Launcher.qml qml/Dock.qml qml/LineIcon.qml qml/HomeClock.qml qml/VolumeOsd.qml qml/Dashboard.qml qml/LockScreen.qml)
+    QML_FILES qml/Main.qml qml/Theme.qml qml/StatusBar.qml qml/QuickSettings.qml qml/WifiIcon.qml qml/CellularIcon.qml qml/Launcher.qml qml/Dock.qml qml/LineIcon.qml qml/HomeClock.qml qml/VolumeOsd.qml qml/Dashboard.qml qml/LockScreen.qml
+    qml/NotificationBanner.qml)
 # Translations: the .qm files are embedded under :/i18n (LanguageModel lists them).
 qt_add_translations(revive-shell TS_FILES i18n/revive-shell_ka.ts)
 # zwlr_foreign_toplevel_management_v1 client code, generated at build time.
@@ -83,7 +88,7 @@ if(WIN32)
   get_filename_component(_cxx_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
   # Some Windows machines carry other MinGW runtime DLLs in System32, which Windows loads before
   # PATH. Put the matching runtime and Qt DLLs next to the test exe, which is searched first.
-  foreach(_t tst_desktopentry tst_status tst_wifi tst_cellular tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile tst_orientation tst_autobrightness tst_iio)
+  foreach(_t tst_desktopentry tst_status tst_wifi tst_cellular tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile tst_orientation tst_autobrightness tst_iio tst_notifications)
     add_custom_command(TARGET ${_t} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:Qt6::Core> $<TARGET_FILE:Qt6::Gui> $<TARGET_FILE:Qt6::Test>
