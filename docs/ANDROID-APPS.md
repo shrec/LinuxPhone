@@ -80,7 +80,8 @@ menus and took touch input, the Compose demo drew its UI. Not every feature of e
 
 If you build an Android app and want it to run here:
 
-1. Build a normal APK and try it as above. Read the output of `android-translation-layer` in the
+1. Run `revive-port app.apk` first (see [Check an APK with revive-port](#check-an-apk-with-revive-port)),
+   then build a normal APK and try it as above. Read the output of `android-translation-layer` in the
    terminal; a Java exception or abort message there is the first clue.
 2. Avoid Google Play Services dependencies (or make them optional), and test the lifecycle paths
    (create, rotate, back, resume).
@@ -89,6 +90,58 @@ If you build an Android app and want it to run here:
    when it is an ATL bug, or to revive when it is about the image or the build. Build details of ATL
    itself: [upstream Build.md](https://gitlab.com/android_translation_layer/android_translation_layer/-/raw/master/doc/Build.md).
 
-A compatibility checker, `revive-port`, is planned: you would give it an APK and it would report
-which APIs, libraries and permissions the app uses and which of them ATL is known to lack. It does
-not exist yet.
+## Check an APK with revive-port
+
+`tools/revive-port/revive-port.py` tells you, before you try an APK, what in it will not work under ATL
+and why. It needs only Python 3 (standard library), runs on the phone and on a PC, and only reads the
+APK as data: it never executes any code from it.
+
+```sh
+python3 tools/revive-port/revive-port.py app.apk
+python3 tools/revive-port/revive-port.py app.apk --atl /path/to/api-impl.jar   # another ATL build
+python3 tools/revive-port/revive-port.py app.apk --json                        # the same report as JSON
+```
+
+`--atl` defaults to ATL's own `api-impl.jar` on the phone
+(`/usr/lib/aarch64-linux-gnu/java/dex/android_translation_layer/api-impl.jar`). On a PC copy that file
+from a phone or from an ATL build and pass it with `--atl`; without it the report still prints every
+section except the API check, which says "not checked".
+
+The report has these sections:
+
+- **Summary**: a verdict, first match wins. `blocked`: the APK has native libraries (`lib/<abi>/`) but
+  none for `arm64-v8a`, so they cannot load. `needs-work`: the app uses Google Play Services / Firebase.
+  `try-it`: ATL lacks some referenced `android.*` APIs ("N referenced android.* APIs are missing in ATL; the
+  app crashes only if it reaches one, androidx guards many behind SDK checks"); Gravity Defied and the
+  Compose demo have such references and run. `likely-works`: nothing missing and no Play Services. It is a
+  prediction from static facts, not a test: an app can pass and still fail at run time.
+- **Try it**: the `android-translation-layer` command line for this APK, with `-l pkg/path/Activity`
+  (the manifest's MAIN/LAUNCHER activity) and `--sdk-int N` when the SDK level section suggests one.
+  Set the environment from [Try an APK](#try-an-apk) first.
+- **Missing ATL APIs**: the `android.*` methods and classes in the app's dex files (every `classes*.dex`)
+  that ATL's `api-impl.jar` does not define, grouped by class, the top 30 classes with their counts
+  (`--json` lists all). A method counts as defined when ATL defines it on the class or on a superclass or
+  interface, so `TextView.setAlpha` is fine when ATL defines `View.setAlpha`. Constructors (`<init>`) are
+  not inherited and must be defined on the exact class. Calls through the app's own subclasses
+  (`MainActivity.setContentView`) are followed up the app's class hierarchy; a method no app class defines
+  is checked against, and reported under, the `android.*` ancestor it resolves to (`android.app.Activity`).
+  Not checked: `android.system.*` and `android.icu.*` (ART's core libraries provide them, ATL's jar may
+  not), and methods inherited from `java.*` classes (listed as "could not be verified"). Names and
+  descriptors are compared, not behavior: a method ATL defines can still be a stub. A reference is not a
+  call: androidx guards many of these behind `SDK_INT` checks, and the app only crashes if it reaches one.
+- **Play Services**: any type from `com.google.android.gms` or `com.google.firebase`. These do not exist
+  on revive.
+- **SDK level**: ATL sets `SDK_INT` to the app's minSdk. If some of the app's resources exist only under a
+  version qualifier above minSdk (for example `drawable-v24` only, minSdk 21), the app cannot find them, and
+  the report suggests `--sdk-int` with the highest of those versions, no higher. A higher `--sdk-int` can
+  expose newer missing APIs (androidx takes newer code paths), so use the lowest value that works: the
+  flower finder aborts on a missing API with `--sdk-int 30` and runs with 24. Resources of well-known
+  libraries (names starting `abc_`, `m3_`, `mtrl_`, `material_`, `design_`, `notification_`, `compat_`,
+  `tooltip_`, `androidx_`, `btn_checkbox_`, `btn_radio_`, `exo_`, `common_google_`) are listed separately
+  ("usually guarded by SDK checks, not used for the suggestion"): Material3's `color-v31/m3_dynamic_*` only
+  matter on SDK 31+ code paths. This is read from the `res/` directory names in the APK, not from
+  `resources.arsc`, and obfuscated resource paths hide it; the report says so.
+- **Permissions**: the permissions the manifest requests.
+- **Native code**: the ABIs under `lib/`, and whether `arm64-v8a` is there.
+
+Tests: `cd tools/revive-port && python3 -m unittest`.

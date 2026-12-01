@@ -239,6 +239,7 @@ keys on first boot.
 build.sh                 builds kernel, rootfs, initramfs and images for one device
 Dockerfile               the build environment
 tools/atl/               builds the Android Translation Layer for the `android` APPS bundle (docs/ANDROID-APPS.md)
+tools/revive-port/       revive-port: reports what an APK needs that ATL lacks (docs/ANDROID-APPS.md)
 flash.sh                 updates a running phone over USB (reboot to fastboot, flash, boot)
 shell/                   revive-shell (Qt 6 / QML layer-shell client on phoc); ./shell/dev-deploy.sh builds it on a phone
 shell/system/            Revive.System, the device API (battery, display, power, keys, audio, ...)
