@@ -88,12 +88,12 @@ The shape this points to (a direction, nothing of it is built yet):
   can come from any mirror. Independent builders publish signed reproducible-build results ("I built
   this source and got this hash"), so the binary can be checked against the source.
 - **The catalog is signed messages, not a database.** Releases, ratings and build results are signed
-  events spread over many independent relays; anyone can run one. Nostr already works this way and is
-  the first candidate to build on (Zapstore publishes app releases on it).
+  events spread over many independent relays; anyone can run one. The market is built on Nostr
+  (decided 2026-12-02), which already works this way (Zapstore publishes app releases on it).
 - **Trust is personal.** A rating counts by who gave it: the user's own trusted keys first, then the
   keys they trust (a web of trust), instead of a single global score that fake accounts can buy.
-- **Paying a developer goes straight to the developer** (for example over Bitcoin Lightning), with
-  no store commission.
+- **Paying a developer goes straight to the developer** over Bitcoin Lightning, with no store
+  commission. Payments come after the market itself works.
 - **Private by default.** Browsing and installing send nothing about the user to anyone beyond the
   relays and mirrors asked; fetching over Tor is an option.
 
