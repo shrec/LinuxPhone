@@ -91,8 +91,8 @@ Exec=/home/phone/.local/opt/myapp/MyApp
 Icon=/home/phone/.local/opt/myapp/icon.png
 ```
 
-revive-shell reads those folders once, at startup. Until live reload lands, a new entry shows up after
-`systemctl restart revive-shell` (with sudo as the `phone` user).
+The launcher watches those folders: a new entry appears within about a second, and a removed one
+disappears, without restarting anything (measured on the phone).
 
 ## What is not there yet
 
