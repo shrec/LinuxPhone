@@ -6,7 +6,7 @@ the Android APIs on top of GTK4. The APK runs as an ordinary Linux process in th
 natively, with no container and no virtual machine. This is not Waydroid and not a full Android: only
 the parts of the Android API that ATL implements exist, and nothing from Google ships with it.
 
-This is early. Two apps run well, one starts with a flag but renders its images as black squares, and the rest of the world is untested.
+This is early. Three apps run (one needs a flag), and the rest of the world is untested.
 
 ## Get it
 
@@ -31,7 +31,7 @@ Copy the APK to the phone (`scp app.apk phone@172.16.42.1:`) and, in a session o
 shell running:
 
 ```sh
-export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-0 GSK_RENDERER=gl
+export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-0 GSK_RENDERER=gl FD_MESA_DEBUG=noblit
 # a D-Bus session bus must be reachable too (DBUS_SESSION_BUS_ADDRESS, set in the shell's session)
 android-translation-layer app.apk
 android-translation-layer app.apk -l org/example/app/MainActivity   # start a named activity
@@ -39,8 +39,11 @@ android-translation-layer --install app.apk                         # add a laun
 ```
 
 - ATL needs a Wayland display, a D-Bus session bus and `XDG_RUNTIME_DIR`, which is why they are set above.
-- `GSK_RENDERER=gl` is the workaround for the Adreno 5xx GPU in the Mi A2 (the same one revive uses for
-  other GTK4 apps).
+- `GSK_RENDERER=gl FD_MESA_DEBUG=noblit` are the Adreno 5xx workarounds of the Mi A2 that the session
+  already gives every app started from the launcher (`devices/xiaomi-jasmine/rootfs/etc/environment.d/90-adreno5xx.conf`).
+  From an ssh shell you have to set them yourself. Without `FD_MESA_DEBUG=noblit`, GTK4 draws every
+  scaled-down image black: GTK mipmaps it, and the freedreno blitter path breaks that (measured with a
+  plain GTK4 test, not only ATL).
 - `-l` names the activity to start. Gravity Defied was started with it; the Compose demo was started
   without it and ran.
 - `--sdk-int N` sets the Android `SDK_INT` the app sees. By default ATL uses the app's minSdk, which
@@ -58,7 +61,7 @@ Measured on the Xiaomi Mi A2 with APKs from the
 |---|---|
 | `org.happysanta.gd_29.apk` (Gravity Defied, a game; started with `-l org/happysanta/gd/GDActivity`) | works: splash screen, main menu, menus react to touch |
 | `compose_demo_app.apk` (Jetpack Compose demo, started without `-l`) | works: the UI renders |
-| `views_widgets_samples_flower_finder.apk` (Kotlin RecyclerView sample, run with `--sdk-int 24`) | starts and shows its "Flower finder" list; the list's images render as black squares (not investigated). Its images exist only in `drawable-v24` and ATL sets `SDK_INT` to the app's minSdk, hence `--sdk-int 24`. Without the flag it aborts on `Resources$NotFoundException` (`drawable/rose`); with `--sdk-int 30` it aborts on a missing `WindowInsets.inset(IIII)`. Before the local ATL patch it aborted with `IllegalStateException: Restarter must be created only during owner's initialization stage` |
+| `views_widgets_samples_flower_finder.apk` (Kotlin RecyclerView sample, run with `--sdk-int 24`) | works: the "Flower finder" list shows its flower images, and tapping a flower opens its detail page. Its images exist only in `drawable-v24` and ATL sets `SDK_INT` to the app's minSdk, hence `--sdk-int 24`. Without the flag it aborts on `Resources$NotFoundException` (`drawable/rose`); with `--sdk-int 30` it aborts on a missing `WindowInsets.inset(IIII)`. Before the local ATL patch it aborted with `IllegalStateException: Restarter must be created only during owner's initialization stage` |
 
 Three APKs are not a compatibility statement. "Works" above means a short test: Gravity Defied showed its
 menus and took touch input, the Compose demo drew its UI. Not every feature of either app was checked.
