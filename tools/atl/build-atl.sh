@@ -9,9 +9,18 @@ set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 J=$(nproc)
 W=/work; S=$W/stage
-# A changed pin invalidates the whole stage: start it over, so no file of an old version stays behind and
+# Local patches (tools/atl/patches, copied into the image) are part of what was built: they join the pins.
+PATCH_FILES=(); PATCH_LINES=""
+for p in /usr/local/share/atl-patches/*.patch; do
+  [ -f "$p" ] || continue
+  PATCH_FILES+=("$p")
+  PATCH_LINES+="patch $(basename "$p")@$(sha256sum "$p" | cut -c1-16)"$'\n'
+done
+PATCH_LINES=${PATCH_LINES%$'\n'}
+PATCH_KEY=$(printf '%s' "$PATCH_LINES" | sha256sum | cut -c1-16)   # keys the ATL done marker on the patches' content
+# A changed pin or patch invalidates the whole stage: start it over, so no file of an old version stays behind and
 # every component is rebuilt against the new ones (sources and build trees are kept, so it is incremental).
-PINS=$(grep -E '^get ' "$0")
+PINS=$(grep -E '^get ' "$0"; printf '%s' "$PATCH_LINES")
 if [ "$(cat $W/pins 2>/dev/null)" != "$PINS" ]; then rm -rf $S $W/.done-*; mkdir -p $W; printf '%s\n' "$PINS" > $W/pins; fi
 mkdir -p $W/src $S; cd $W/src
 cp -a $S/. /   # the container is --rm: restore what earlier runs installed (finished components are marked on /work)
@@ -54,14 +63,20 @@ if [ ! -f "$(done_mark libopensles-standalone)" ]; then
   meson setup --prefix=/usr libopensles-standalone/b libopensles-standalone; meson compile -C libopensles-standalone/b
   both meson install -C libopensles-standalone/b; touch "$(done_mark libopensles-standalone)"
 fi
+[ ! -d android_translation_layer ] || git -C android_translation_layer reset -q --hard   # tracked files back to the pin (an untracked b/ stays)
 get android_translation_layer https://gitlab.com/android_translation_layer/android_translation_layer.git b87f0455fda749b8138eba52dee45e0105861656
-if [ ! -f "$(done_mark android_translation_layer)" ]; then
+# Local patches (not upstream yet), applied in name order; one that does not apply fails the build.
+for p in "${PATCH_FILES[@]}"; do
+  git -C android_translation_layer apply "$p"
+done
+printf '%s\n' "$PATCH_LINES" | sed '/^$/d' >> $W/versions.txt
+if [ ! -f "$(done_mark android_translation_layer)-$PATCH_KEY" ]; then
   rm -rf android_translation_layer/b
   meson setup --prefix=/usr android_translation_layer/b android_translation_layer \
     -Dasm_jar_path=/usr/share/java/asm.jar -Dasm_tree_jar_path=/usr/share/java/asm-tree.jar \
     -Dgetopt_jar_path=/usr/share/java/gnu-getopt.jar
   meson compile -C android_translation_layer/b
-  both meson install -C android_translation_layer/b; touch "$(done_mark android_translation_layer)"
+  both meson install -C android_translation_layer/b; touch "$(done_mark android_translation_layer)-$PATCH_KEY"
 fi
 
 # Runtime packages: every library the staged ELF files resolve (ldd, with the stage's own library

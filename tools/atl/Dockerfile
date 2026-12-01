@@ -13,4 +13,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 RUN apt-get update && apt-get install -y --no-install-recommends libvixl-dev   # art_standalone links -lvixl
 RUN apt-get update && apt-get install -y --no-install-recommends libsdl2-dev libsndfile1-dev libswscale-dev libgtk4-layer-shell-dev   # libopensles + ATL meson deps
 COPY build-atl.sh /usr/local/bin/build-atl.sh
+COPY patches/ /usr/local/share/atl-patches/
 ENTRYPOINT ["/bin/bash", "/usr/local/bin/build-atl.sh"]

@@ -123,7 +123,11 @@ App bundles and their packages:
 | `android` | The Android Translation Layer (runs Android APKs), built from source, plus the Debian libraries it needs. Not in the default `APPS`. |
 
 `android` lets Android apps run natively on revive (no container, no Google services); see
-[docs/ANDROID-APPS.md](docs/ANDROID-APPS.md) for what works. It costs about 190 MB compressed
+[docs/ANDROID-APPS.md](docs/ANDROID-APPS.md) for what works. revive applies local ATL patches from
+`tools/atl/patches` on top of the pinned ATL commit until they are upstream; the one there now
+(`0001-FragmentTransaction-move-added-fragments-only-as-far`, fragment lifecycle) fixes the androidx
+"Restarter must be created only during owner's initialization stage" abort. Patches count as pins:
+adding, removing or changing one rebuilds ATL. It costs about 190 MB compressed
 (`atl-stage.tar.gz`; 240 files) plus its runtime packages. The first build takes several hours: it
 compiles ART and the Android libraries natively for arm64, which under qemu on a PC is slow, and
 cannot be done on the phone (4 GB of RAM). Enable it with `APPS="firefox calls ... android"` (add it

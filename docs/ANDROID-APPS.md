@@ -6,7 +6,7 @@ the Android APIs on top of GTK4. The APK runs as an ordinary Linux process in th
 natively, with no container and no virtual machine. This is not Waydroid and not a full Android: only
 the parts of the Android API that ATL implements exist, and nothing from Google ships with it.
 
-This is early. Two apps run well, one crashes, and the rest of the world is untested.
+This is early. Two apps run well, one starts with a flag but renders its images as black squares, and the rest of the world is untested.
 
 ## Get it
 
@@ -20,6 +20,10 @@ APPS="firefox calls chats contacts calculator clocks editor viewer files android
 
 The build compiles ATL with `tools/atl/`, pinned to exact upstream commits (`out/atl/versions.txt`
 lists what was built), then installs the result and the Debian libraries it needs into the image.
+revive also applies local ATL patches from `tools/atl/patches` until they are upstream (listed as
+`patch <name>@<hash>` in `versions.txt`). The one there now,
+`0001-FragmentTransaction-move-added-fragments-only-as-far`, fixes the fragment lifecycle and with it
+the androidx "Restarter must be created only during owner's initialization stage" abort.
 
 ## Try an APK
 
@@ -39,6 +43,9 @@ android-translation-layer --install app.apk                         # add a laun
   other GTK4 apps).
 - `-l` names the activity to start. Gravity Defied was started with it; the Compose demo was started
   without it and ran.
+- `--sdk-int N` sets the Android `SDK_INT` the app sees. By default ATL uses the app's minSdk, which
+  decides which resource directories (`drawable-v24`, ...) and which code paths are used. The flower
+  finder needs `--sdk-int 24`; with `--sdk-int 30` it aborts on a missing `WindowInsets.inset(IIII)`.
 - The first start of an APK took about 45-70 seconds in the tests (dex2oat compiles the app's code).
 - The app gets a GTK window with a header bar that has back and close buttons.
 
@@ -51,7 +58,7 @@ Measured on the Xiaomi Mi A2 with APKs from the
 |---|---|
 | `org.happysanta.gd_29.apk` (Gravity Defied, a game; started with `-l org/happysanta/gd/GDActivity`) | works: splash screen, main menu, menus react to touch |
 | `compose_demo_app.apk` (Jetpack Compose demo, started without `-l`) | works: the UI renders |
-| `views_widgets_samples_flower_finder.apk` (Kotlin RecyclerView sample) | does not start: aborts with `java.lang.IllegalStateException: Restarter must be created only during owner's initialization stage`, an androidx SavedStateRegistry lifecycle ordering problem, which ends in a JNI abort |
+| `views_widgets_samples_flower_finder.apk` (Kotlin RecyclerView sample, run with `--sdk-int 24`) | starts and shows its "Flower finder" list; the list's images render as black squares (not investigated). Its images exist only in `drawable-v24` and ATL sets `SDK_INT` to the app's minSdk, hence `--sdk-int 24`. Without the flag it aborts on `Resources$NotFoundException` (`drawable/rose`); with `--sdk-int 30` it aborts on a missing `WindowInsets.inset(IIII)`. Before the local ATL patch it aborted with `IllegalStateException: Restarter must be created only during owner's initialization stage` |
 
 Three APKs are not a compatibility statement. "Works" above means a short test: Gravity Defied showed its
 menus and took touch input, the Compose demo drew its UI. Not every feature of either app was checked.
@@ -60,8 +67,10 @@ menus and took touch input, the Compose demo drew its UI. Not every feature of e
 
 - **Google Play Services** (Maps, push messages, sign-in, Play billing, and anything that depends on
   them) is not part of this build. Apps that need it will fail or run with those features missing.
-- **The androidx SavedState crash** above. Apps that use it the same way will likely crash the same way.
-  Other androidx or Jetpack-based apps may hit similar lifecycle problems; the Compose demo did not.
+- **Missing Android APIs and resource handling.** With `--sdk-int 30` the flower finder aborts on a
+  missing `WindowInsets.inset(IIII)`, and its images exist only in `drawable-v24`, so it needs
+  `--sdk-int 24`. Other androidx or Jetpack-based apps may hit similar lifecycle or API problems; the
+  Compose demo did not.
 - Everything not listed in the table is untested: camera, sensors, notifications, background services,
   audio, video, Bluetooth, telephony, and apps with native (NDK) libraries.
 - It is a single phone model so far. The runtime is arm64 only, and the build assumes the Debian forky

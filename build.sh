@@ -18,7 +18,14 @@ if [ ! -f /.dockerenv ]; then
   case " $HOST_APPS " in
     *" android "*)
       ATL=$SRC/out/atl
-      atl_pins() { tr -d '\r' < "$SRC/tools/atl/build-atl.sh" | awk '$1=="get" && NF==4 {print $2, $4}'; }
+      # pins, then one `patch <name>@<sha256 prefix>` line per local patch (same lines as build-atl.sh's versions.txt)
+      atl_pins() {
+        tr -d '\r' < "$SRC/tools/atl/build-atl.sh" | awk '$1=="get" && NF==4 {print $2, $4}'
+        for p in "$SRC"/tools/atl/patches/*.patch; do
+          [ -f "$p" ] || continue
+          echo "patch $(basename "$p")@$(sha256sum "$p" | cut -c1-16)"
+        done
+      }
       if [ ! -f "$ATL/atl-stage.tar.gz" ] || [ ! -s "$ATL/runtime-packages.txt" ] || [ ! -f "$ATL/versions.txt" ] \
          || [ "$(tr -d '\r' < "$ATL/versions.txt" | awk '{print $1, $2}')" != "$(atl_pins)" ]; then
         echo "== Android Translation Layer (tools/atl; the first build takes hours)"
