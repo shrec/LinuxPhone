@@ -39,15 +39,20 @@ KNOWN_NSEC_HEX = "67dea2ed018072d675f5415ecfaed7d2597555e202d85b3d65ea4e58d2d92f
 KNOWN_NSEC = "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5"
 
 
-def make_apk(path, version="1.2.3", code=7, padding=b""):
+CERT_A, CERT_B, sha = port_tests.CERT_A, port_tests.CERT_B, port_tests.sha  # DER blobs standing in for certificates
+
+
+def make_apk(path, version="1.2.3", code=7, padding=b"", certs=()):
+    """An APK; each of `certs` (DER) becomes one signer of a v2 signing block, none leaves it unsigned."""
     manifest = ("manifest", {"package": "com.example.app", "android:versionCode": code,
                              "android:versionName": version}, [
         ("uses-sdk", {"android:minSdkVersion": 21, "android:targetSdkVersion": 33}, []),
         ("application", {"android:label": "Example App"}, []),
     ])
     entries = {"AndroidManifest.xml": port_tests.build_axml(manifest), "classes.dex": b"dex\n035\0" + padding}
+    blocks = {port_tests.rp.SIG_BLOCK_V2: port_tests.scheme_value([[c] for c in certs])} if certs else {}
     with open(path, "wb") as f:
-        f.write(port_tests.make_zip(entries).getvalue())
+        f.write(port_tests.signed_apk(blocks, base=entries))
 
 
 def run(*argv):
@@ -243,6 +248,112 @@ class ReleaseTests(unittest.TestCase):
         code, _, err = run("release", str(bad), "--url", "https://x")
         self.assertEqual(code, 1)
         self.assertIn("cannot read the manifest", err)
+
+    # ------------------------------------------------------------ signing certificate
+
+    def apk_with(self, name, *certs, padding=b""):
+        """An APK in the temporary folder with one v2 signer per certificate (none: unsigned)."""
+        path = str(self.tmp / name)
+        make_apk(path, padding=padding, certs=certs)
+        return path
+
+    def reasset(self, events, edit):
+        """The release with the asset's tags run through `edit` by hand and everything re-signed (ids change)."""
+        asset, release, app = events
+        asset2 = self.resign(asset, tags=edit([list(t) for t in asset["tags"]]))
+        tags = [["e", asset2["id"]] if t[0] == "e" else t for t in release["tags"]]
+        return [asset2, self.resign(release, tags=tags), app]
+
+    def describing(self, path):
+        """edit() for reasset: the asset's x and size tags describe the file at `path`."""
+        digest, size = market.file_digest(path)
+        return lambda tags: [["x", digest] if t[0] == "x" else ["size", str(size)] if t[0] == "size" else t
+                             for t in tags]
+
+    def test_release_writes_one_certificate_tag_per_signer(self):
+        make_apk(self.apk, certs=(CERT_A,))
+        asset = self.release()[0]
+        self.assertEqual(market.tag_values(asset, "apk_certificate_hash"), [sha(CERT_A)])
+        self.assertEqual(asset["tags"][-1], ["apk_certificate_hash", sha(CERT_A)])
+        make_apk(self.apk, certs=(CERT_A, CERT_B))
+        asset = self.release()[0]
+        self.assertEqual(market.tag_values(asset, "apk_certificate_hash"), [sha(CERT_A), sha(CERT_B)])
+        self.assertEqual(nostr.check_event(asset), [])
+
+    def test_an_unsigned_apk_gets_no_certificate_tag(self):
+        code, _, err = run("release", self.apk, "--url", "https://example.org/example.apk", "-o", self.out)
+        self.assertEqual(code, 0, err)
+        self.assertIn("apk_certificate_hash", err)  # told, not failed
+        with open(self.out, encoding="utf-8") as f:
+            self.assertEqual(market.tag_values(json.load(f)[0], "apk_certificate_hash"), [])
+
+    def test_verify_passes_when_the_certificate_matches(self):
+        make_apk(self.apk, certs=(CERT_A,))
+        events = self.release()
+        self.assertEqual(self.problems(events, self.apk), [])
+        code, out, err = run("verify", self.out, "--apk", self.apk)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("matches", out)
+        self.assertIn(sha(CERT_A), out)
+
+    def test_verify_fails_when_the_certificate_differs(self):
+        events = self.release_for_signed(CERT_A)
+        other = self.apk_with("other.apk", CERT_B, padding=b"x")  # another key, so other bytes
+        edited = self.reasset(events, self.describing(other))  # x and size now fit `other`: only the key differs
+        self.assertEqual(self.problems(edited), [])
+        problems = self.problems(edited, other)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(sha(CERT_A), problems[0])  # names both
+        self.assertIn(sha(CERT_B), problems[0])
+        code, out, err = run("verify", self.save(edited), "--apk", other)
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL: APK signing certificate", err)
+        self.assertNotIn("OK", out)
+
+    def test_every_certificate_tag_must_be_among_the_apks(self):
+        both = self.apk_with("both.apk", CERT_A, CERT_B)
+        only_a = self.apk_with("only-a.apk", CERT_A, padding=b"x")
+        events = self.release_for_signed(CERT_A, CERT_B)
+        self.assertEqual(self.problems(events, both), [])
+        problems = self.problems(self.reasset(events, self.describing(only_a)), only_a)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(sha(CERT_B), problems[0])
+        # the APK may have more signers than the asset names
+        events = self.release_for_signed(CERT_A)
+        self.assertEqual(self.problems(self.reasset(events, self.describing(both)), both), [])
+
+    def test_an_apk_without_a_readable_certificate_fails_when_the_asset_names_one(self):
+        events = self.release_for_signed(CERT_A)
+        unsigned = self.apk_with("unsigned.apk", padding=b"y")
+        problems = self.problems(self.reasset(events, self.describing(unsigned)), unsigned)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("none readable", problems[0])
+        self.assertIn(sha(CERT_A), problems[0])
+
+    def test_no_certificate_tag_is_information_only(self):
+        events = self.release()  # the unsigned APK: no tag
+        self.assertEqual(market.tag_values(events[0], "apk_certificate_hash"), [])
+        notes = []
+        self.assertEqual(market.verify_events(events, self.apk, notes), [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("no apk_certificate_hash tag", notes[0])
+        code, out, err = run("verify", self.out, "--apk", self.apk)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("note: the asset has no apk_certificate_hash tag", out)
+        # a signed APK against an asset without the tag: the same line, still no failure
+        signed = self.apk_with("signed.apk", CERT_B, padding=b"z")
+        edited = self.reasset(events, self.describing(signed))
+        self.assertEqual(self.problems(edited, signed), [])
+
+    def test_a_malformed_certificate_tag_is_a_problem(self):
+        events = self.release_for_signed(CERT_A)
+        for bad in ("ABC", sha(CERT_A).upper(), sha(CERT_A)[:-1], ""):
+            edited = self.reasset(events, lambda tags: tags + [["apk_certificate_hash", bad]])
+            self.assertProblem(self.problems(edited), "not a lowercase sha256 hex")
+
+    def release_for_signed(self, *certs):
+        make_apk(self.apk, certs=certs)
+        return self.release()
 
     # ------------------------------------------------------------ negative cases
 

@@ -1,10 +1,15 @@
 """Tests for revive-port: tiny synthetic dex files, binary manifests and APK zips are built in memory."""
+import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
+import shutil
 import struct
+import tempfile
 import unittest
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -280,6 +285,65 @@ def make_zip(entries):
             z.writestr(name, data)
     buf.seek(0)
     return buf
+
+
+# Signing certificates: a certificate is any DER blob here, the reader only hashes it.
+
+def lp(data):
+    """A little-endian u32 length followed by the bytes."""
+    return struct.pack("<I", len(data)) + data
+
+
+def der(tag, content):
+    n = len(content)
+    if n < 0x80:
+        length = bytes([n])
+    else:
+        raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        length = bytes([0x80 | len(raw)]) + raw
+    return bytes([tag]) + length + content
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+CERT_A = der(0x30, bytes(range(200)))  # a known DER SEQUENCE (long length form)
+CERT_B = der(0x30, b"another certificate " * 3)  # short length form
+
+
+def scheme_value(signers, v3=False):
+    """The value of a v2 (or v3) scheme block: one signer per list of certificates (DER)."""
+    out = b""
+    for certs in signers:
+        signed = lp(b"") + lp(b"".join(lp(c) for c in certs))  # digests, certificates
+        signed += (struct.pack("<II", 24, 0x7FFFFFFF) if v3 else b"") + lp(b"")  # [v3: SDK range,] attributes
+        out += lp(lp(signed) + lp(b"") + lp(b"public key"))  # signed data, signatures, public key
+    return lp(out)
+
+
+def signed_apk(blocks, extra=None, base=None):
+    """An APK (zip) with the `base` entries (default: a dummy manifest), the `extra` entries and, when `blocks`
+    ({id: value}) is not empty, an APK Signing Block inserted before the central directory (whose offset is fixed
+    up in the EOCD)."""
+    entries = dict(base) if base is not None else {"AndroidManifest.xml": b"manifest"}
+    entries.update(extra or {})
+    data = make_zip(entries).getvalue()
+    if not blocks:
+        return data
+    pairs = b"".join(struct.pack("<QI", len(value) + 4, ident) + value for ident, value in blocks.items())
+    size = len(pairs) + 24
+    block = struct.pack("<Q", size) + pairs + struct.pack("<Q", size) + b"APK Sig Block 42"
+    eocd = data.rfind(b"PK\x05\x06")
+    cd = struct.unpack_from("<I", data, eocd + 16)[0]
+    return data[:cd] + block + data[cd:eocd + 16] + struct.pack("<I", cd + len(block)) + data[eocd + 20:]
+
+
+def pkcs7(cert):
+    """A minimal DER PKCS#7 SignedData holding `cert` as its only certificate."""
+    signed = der(0x30, der(0x02, b"\x01") + der(0x31, b"") + der(0x30, der(0x06, b"\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01"))
+                 + der(0xA0, cert) + der(0x31, b""))
+    return der(0x30, der(0x06, b"\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02") + der(0xA0, signed))
 
 
 def atl_dex():
@@ -632,6 +696,117 @@ class ArscTests(unittest.TestCase):
                 data[rng.randrange(len(data))] = rng.randrange(256)
             rp.resolve_string(bytes(data), 0x7F010000)
             rp.resolve_files(bytes(data), 0x7F020000)
+
+
+class SigningCertificateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.gettempdir()) / ("revive-port-test-" + uuid.uuid4().hex)
+        os.mkdir(str(self.tmp))  # plain mkdir: tempfile.mkdtemp can spin forever under a restrictive sandbox
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+
+    def write(self, data, name="app.apk"):
+        path = str(self.tmp / name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def certs(self, data):
+        return rp.apk_signing_certificates(self.write(data))
+
+    def test_the_certificate_is_the_sha256_of_the_der(self):
+        self.assertEqual(sha(CERT_A), hashlib.sha256(CERT_A).hexdigest())
+        self.assertNotEqual(sha(CERT_A), sha(CERT_B))
+        self.assertEqual(self.certs(signed_apk({rp.SIG_BLOCK_V2: scheme_value([[CERT_A]])})), [sha(CERT_A)])
+
+    def test_v2_block(self):
+        data = signed_apk({0x42726577: b"padding pair", rp.SIG_BLOCK_V2: scheme_value([[CERT_A, CERT_B]], v3=False)})
+        self.assertEqual(self.certs(data), [sha(CERT_A)])  # the first certificate of the signer
+        with zipfile.ZipFile(io.BytesIO(data)) as z:  # the inserted block does not break the archive
+            self.assertEqual(z.read("AndroidManifest.xml"), b"manifest")
+
+    def test_v3_block(self):
+        self.assertEqual(self.certs(signed_apk({rp.SIG_BLOCK_V3: scheme_value([[CERT_B]], v3=True)})), [sha(CERT_B)])
+
+    def test_v3_wins_over_v2_and_v2_over_v1(self):
+        both = {rp.SIG_BLOCK_V2: scheme_value([[CERT_A]]), rp.SIG_BLOCK_V3: scheme_value([[CERT_B]], v3=True)}
+        self.assertEqual(self.certs(signed_apk(both)), [sha(CERT_B)])
+        self.assertEqual(self.certs(signed_apk({rp.SIG_BLOCK_V2: scheme_value([[CERT_A]])},
+                                               {"META-INF/CERT.RSA": pkcs7(CERT_B)})), [sha(CERT_A)])
+
+    def test_one_hash_per_signer(self):
+        value = scheme_value([[CERT_A], [CERT_B], [CERT_A]])
+        self.assertEqual(self.certs(signed_apk({rp.SIG_BLOCK_V2: value})), [sha(CERT_A), sha(CERT_B)])
+
+    def test_v1_signature_only(self):
+        for name in ("META-INF/CERT.RSA", "META-INF/ANDROID.DSA", "META-INF/key.EC", "META-INF/cert.rsa"):
+            self.assertEqual(self.certs(signed_apk({}, {name: pkcs7(CERT_A)})), [sha(CERT_A)], name)
+        # a signing block without a v2/v3 scheme block (only padding) still falls back to the v1 signature
+        self.assertEqual(self.certs(signed_apk({0x42726577: b"x" * 9}, {"META-INF/CERT.RSA": pkcs7(CERT_B)})),
+                         [sha(CERT_B)])
+
+    def test_unsigned_apk(self):
+        self.assertEqual(self.certs(signed_apk({})), [])
+        self.assertEqual(self.certs(signed_apk({}, {"META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\r\n"})), [])
+        self.assertEqual(self.certs(signed_apk({}, {"META-INF/services/x.RSA": pkcs7(CERT_A)})), [])  # not a signature
+
+    def test_malformed_files_give_nothing_and_never_raise(self):
+        self.assertEqual(rp.apk_signing_certificates(str(self.tmp / "missing.apk")), [])
+        self.assertEqual(rp.apk_signing_certificates(str(self.tmp)), [])  # a folder
+        for junk in (b"", b"PK\x05\x06", b"not an apk at all" * 100, b"\x00" * 5000, b"PK\x05\x06" + b"\xff" * 40):
+            self.assertEqual(self.certs(junk), [])
+        for name in ("META-INF/CERT.RSA", "META-INF/CERT.DSA"):
+            for bad in (b"junk", b"\x30", b"\x30\x80\x00\x00", b"\x30\x05\x06", der(0x30, der(0x06, b"\x01")),
+                        der(0x30, der(0x06, b"\x01") + der(0xA0, der(0x30, b""))),
+                        der(0x30, der(0x06, b"\x01") + der(0xA0, der(0x30, der(0xA0, der(0x02, b"\x01")))))):
+                self.assertEqual(self.certs(signed_apk({}, {name: bad})), [], (name, bad))
+
+    def test_truncated_apks_give_nothing_and_never_raise(self):
+        for data in (signed_apk({rp.SIG_BLOCK_V2: scheme_value([[CERT_A]])}),
+                     signed_apk({}, {"META-INF/CERT.RSA": pkcs7(CERT_A)})):
+            self.assertEqual(len(self.certs(data)), 1)
+            path = self.write(b"")
+            for n in range(0, len(data) - 1):
+                with open(path, "wb") as f:
+                    f.write(data[:n])
+                self.assertEqual(rp.apk_signing_certificates(path), [], n)  # no central directory: unreadable
+
+    def test_inconsistent_lengths_give_nothing(self):
+        good = scheme_value([[CERT_A]])
+        short_certificate = lp(CERT_A)[:-3]  # its length prefix claims more than is there
+        cases = [
+            good[:-1], good[:6],  # the declared lengths no longer fit
+            struct.pack("<I", 0xFFFFFFFF) + good[4:],  # a signers length beyond the value
+            struct.pack("<I", len(good) - 4) + struct.pack("<I", 0x7FFFFFFF) + good[8:],  # a signer beyond its list
+            scheme_value([[]]),  # a signer with no certificate
+            lp(lp(lp(lp(b"") + lp(short_certificate)) + lp(b"") + lp(b"key"))),  # a certificate beyond its list
+            b"", b"\x00\x00\x00\x00", b"\xff" * 64,
+        ]
+        for value in cases:
+            self.assertEqual(self.certs(signed_apk({rp.SIG_BLOCK_V2: value})), [], value[:12])
+        data = signed_apk({rp.SIG_BLOCK_V2: good})
+        cd = struct.unpack_from("<I", data, data.rfind(b"PK\x05\x06") + 16)[0]
+        start = cd - len(good) - 44  # the block: size, one pair (length, id, value), size, magic
+        mutations = {
+            "leading size differs": (start, struct.pack("<Q", 5)),
+            "trailing size too big": (cd - 24, struct.pack("<Q", 1 << 40)),
+            "trailing size too small": (cd - 24, struct.pack("<Q", 8)),
+            "pair length too big": (start + 8, struct.pack("<Q", 1 << 40)),
+            "pair length too small": (start + 8, struct.pack("<Q", 2)),
+        }
+        for label, (at, raw) in mutations.items():
+            broken = data[:at] + raw + data[at + len(raw):]
+            self.assertEqual(self.certs(broken), [], label)
+
+    def test_corrupted_bytes_never_raise(self):
+        import random
+        rng = random.Random(4321)
+        for data in (signed_apk({rp.SIG_BLOCK_V3: scheme_value([[CERT_A]], v3=True)}),
+                     signed_apk({}, {"META-INF/CERT.RSA": pkcs7(CERT_A)})):
+            for _ in range(300):
+                broken = bytearray(data)
+                for _ in range(3):
+                    broken[rng.randrange(len(broken))] = rng.randrange(256)
+                self.assertIsInstance(self.certs(bytes(broken)), list)
 
 
 if __name__ == "__main__":

@@ -487,9 +487,41 @@ Zapstore relay: the tests use a fake relay on 127.0.0.1, no network. Optional Za
 `icon`, `image`, `t`, `url` on the app; `supported_nip`, `variant`, `commit`, `min_allowed_version`,
 `min_allowed_version_code`, `target_platform_version`, `executable` on the asset.
 
-**`apk_certificate_hash` is not written yet.** It is optional, and filling it needs the APK signing block
-(v2/v3) parsed to get the signer certificate; that is a later step. Until then `verify` cannot tie a release to
-the APK's own signing certificate: trust rests on the Nostr key and the file hash.
+### The signing certificate (`apk_certificate_hash`)
+
+Zapstore's asset event carries `apk_certificate_hash`: the SHA-256 (lowercase hex) of the APK's signing
+certificate in DER form. revive-market writes and checks it:
+
+- **`release`** reads the APK's signing certificates with `revive-port` (`apk_signing_certificates`, Python
+  standard library only) and adds one `["apk_certificate_hash", <hash>]` tag to the asset per signer. An APK
+  whose certificate cannot be read (unsigned, or malformed) gets no tag, and `release` says so on stderr.
+- **`verify --apk`** and **`install`** (after the sha256 and size check) read the same hashes from the APK they
+  were given. When the asset has `apk_certificate_hash` tags, every one of them must be among the APK's
+  certificates; otherwise the check fails (`FAIL: APK signing certificate <the APK's> does not match asset
+  apk_certificate_hash <the asset's>`) and `install` installs nothing. When the asset has no such tag, a
+  `note:` line says that the certificate was not checked; that is information, not a failure (releases made by
+  other tools, or before this check, have none). A tag that is not a lowercase sha256 hex is a `verify` problem
+  with or without `--apk`.
+
+How the certificate is read: the v3 signature scheme block (id `0xf05368c0`) of the APK Signing Block, else the
+v2 block (`0x7109871a`): the block sits right before the ZIP central directory (found through the End of Central
+Directory record, ZIP64 included), its two size fields and the `APK Sig Block 42` magic are checked, and the
+first certificate of each signer is hashed. An APK with no signing block (or none with a v2/v3 scheme block) falls
+back to the v1 signature: the first certificate of the PKCS#7 `SignedData` in `META-INF/*.RSA`, `*.DSA` or
+`*.EC` (a minimal DER reader; the BER indefinite-length form is not read). Every length is checked against its
+enclosing field and a file that does not add up gives no certificate; nothing is executed.
+
+What it checks, and what it does not:
+
+- It proves that the same key signed this APK as the one the release names, so every release of an app that
+  carries the tag is tied to one signing key, which is what Android itself relies on for updates.
+- It does **not** prove who the developer is. The hash is whatever the author of the release wrote; the Nostr
+  key (`--author`, `trust add`) is still the user's decision.
+- It does **not** verify the signature. The APK's signature over its contents is not checked, nor is the
+  certificate's validity (dates, chain, revocation), and only the first certificate of a signer is hashed. The
+  file's sha256 already ties the bytes to the release; the certificate hash adds the key on top of that.
+- A release without the tag is not checked this way, and a changed key between two releases of an app is not
+  reported by itself: compare the hashes of the releases.
 
 ## Security notes
 
@@ -515,8 +547,9 @@ the APK's own signing certificate: trust rests on the Nostr key and the file has
   Blossom/other mirrors for the APK itself (the `url` tag is whatever the developer wrote).
 - Fetching and publishing one asset per release only; a release with several assets keeps the one for
   `android-arm64-v8a`.
-- Checking a fetched release against the APK's signing certificate (see `apk_certificate_hash` above).
-- `apk_certificate_hash` and the other optional tags above; non-APK assets (Debian packages, PWAs).
+- Reading the certificate of an APK whose only signature is a v1 PKCS#7 in the BER indefinite-length form (such an
+  APK counts as having no readable certificate); the other optional tags above; non-APK assets (Debian
+  packages, PWAs).
 - Key backup and import tooling (a key file can be copied by hand; `nsec1...` is accepted in the key file).
 - `install` has no resume of an interrupted download, no update check and no uninstall of its own (use
   `revive-android remove`).

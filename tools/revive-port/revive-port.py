@@ -8,6 +8,7 @@ here); no code from it is ever executed or loaded. Runs on the phone and on a PC
 See docs/ANDROID-APPS.md for what each report section means.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -495,6 +496,180 @@ def resolve_files(arsc_bytes, res_id):
     try:
         return _arsc_files(arsc_bytes, _arsc_table(arsc_bytes), res_id, ARSC_MAX_REFS)
     except Exception:  # untrusted bytes: whatever goes wrong inside the parser means "not found"
+        return []
+
+
+# ---------------------------------------------------------------- APK signing certificates
+
+SIG_BLOCK_MAGIC = b"APK Sig Block 42"
+SIG_BLOCK_V2, SIG_BLOCK_V3 = 0x7109871A, 0xF05368C0  # IDs of the scheme blocks inside the APK Signing Block
+SIG_BLOCK_MAX = 16 << 20  # the largest signing block read; real ones are a few KiB
+V1_SIGNATURE = re.compile(r"META-INF/[^/]+\.(?:RSA|DSA|EC)$", re.IGNORECASE)
+V1_SIGNATURE_MAX = 1 << 20
+
+
+def _length_prefixed(data, p, end):
+    """(start, stop) of the field at p that starts with a little-endian u32 length; ValueError if it does not fit
+    before `end`."""
+    if p < 0 or end > len(data) or p + 4 > end:
+        raise ValueError("truncated length")
+    n = struct.unpack_from("<I", data, p)[0]
+    if n > end - p - 4:
+        raise ValueError("length beyond the enclosing field")
+    return p + 4, p + 4 + n
+
+
+def _end_of_central_directory(f, size):
+    """The central directory offset named by the End of Central Directory record, or None when the file has no
+    readable one. Follows the ZIP64 locator when the 32-bit offset is 0xFFFFFFFF."""
+    tail_len = min(size, 22 + 0xFFFF)
+    f.seek(size - tail_len)
+    tail = f.read(tail_len)
+    pos = tail.rfind(b"PK\x05\x06")
+    while pos >= 0:
+        if pos + 22 <= len(tail) and pos + 22 + struct.unpack_from("<H", tail, pos + 20)[0] <= len(tail):
+            break
+        pos = tail.rfind(b"PK\x05\x06", 0, pos + 3)
+    if pos < 0:
+        return None
+    offset = struct.unpack_from("<I", tail, pos + 16)[0]
+    if offset == 0xFFFFFFFF:  # ZIP64: the locator sits right before the EOCD and names the ZIP64 record
+        if pos < 20 or tail[pos - 20:pos - 16] != b"PK\x06\x07":
+            return None
+        record_at = struct.unpack_from("<Q", tail, pos - 12)[0]
+        if record_at > size - 56:
+            return None
+        f.seek(record_at)
+        record = f.read(56)
+        if len(record) != 56 or record[:4] != b"PK\x06\x06":
+            return None
+        offset = struct.unpack_from("<Q", record, 48)[0]
+    return offset
+
+
+def _signing_block_pairs(f, size):
+    """{id: value} of the APK Signing Block that ends at the central directory, or None when the APK has none.
+    ValueError when a block is there but its sizes do not add up."""
+    offset = _end_of_central_directory(f, size)
+    if offset is None or offset < 32 or offset > size:
+        return None
+    f.seek(offset - 24)
+    footer = f.read(24)
+    if len(footer) != 24 or footer[8:] != SIG_BLOCK_MAGIC:
+        return None
+    block_size = struct.unpack_from("<Q", footer, 0)[0]  # excludes its own 8 bytes, includes the 24-byte footer
+    if block_size < 24 or block_size > SIG_BLOCK_MAX or block_size + 8 > offset:
+        raise ValueError("bad signing block size")
+    f.seek(offset - block_size - 8)
+    block = f.read(block_size + 8)
+    if len(block) != block_size + 8 or struct.unpack_from("<Q", block, 0)[0] != block_size:
+        raise ValueError("the two signing block sizes differ")
+    pairs, p, end = {}, 8, len(block) - 24
+    while p < end:
+        if p + 12 > end:
+            raise ValueError("truncated pair")
+        n = struct.unpack_from("<Q", block, p)[0]  # the length of id + value
+        if n < 4 or n > end - p - 8:
+            raise ValueError("bad pair length")
+        pairs.setdefault(struct.unpack_from("<I", block, p + 8)[0], block[p + 12:p + 8 + n])
+        p += 8 + n
+    return pairs
+
+
+def _scheme_certificates(value):
+    """The first certificate (DER) of every signer of a v2 or v3 scheme block: signers -> signer -> signed data ->
+    digests, certificates -> certificate. ValueError when a length does not fit."""
+    certificates = []
+    p, end = _length_prefixed(value, 0, len(value))
+    while p < end:
+        signer, p = _length_prefixed(value, p, end)
+        data_start, data_end = _length_prefixed(value, signer, p)  # signed data: the first field of a signer
+        _, digests_end = _length_prefixed(value, data_start, data_end)
+        certs_start, certs_end = _length_prefixed(value, digests_end, data_end)
+        first_start, first_end = _length_prefixed(value, certs_start, certs_end)
+        certificates.append(bytes(value[first_start:first_end]))
+    return certificates
+
+
+def _der(data, p, end):
+    """(tag, content start, content end) of the DER element at p; ValueError when it does not fit before `end`."""
+    if p < 0 or end > len(data) or p + 2 > end:
+        raise ValueError("truncated element")
+    tag, n = data[p], data[p + 1]
+    p += 2
+    if tag & 0x1F == 0x1F:
+        raise ValueError("high tag numbers are not used here")
+    if n & 0x80:
+        count = n & 0x7F
+        if count == 0 or count > 4 or p + count > end:
+            raise ValueError("unsupported length")  # also the BER indefinite form
+        n = int.from_bytes(data[p:p + count], "big")
+        p += count
+    if n > end - p:
+        raise ValueError("element beyond the enclosing one")
+    return tag, p, p + n
+
+
+def _pkcs7_first_certificate(data):
+    """The first certificate (DER) in the certificates [0] field of a PKCS#7 SignedData, by a minimal DER walk:
+    ContentInfo { OID, [0] { SignedData { version, digestAlgorithms, contentInfo, [0] certificates ... } } }."""
+    tag, p, end = _der(data, 0, len(data))
+    if tag != 0x30:
+        raise ValueError("not a ContentInfo")
+    tag, _, q = _der(data, p, end)  # the content type OID
+    if tag != 0x06:
+        raise ValueError("no content type")
+    tag, p, end = _der(data, q, end)
+    if tag != 0xA0:
+        raise ValueError("no content")
+    tag, p, end = _der(data, p, end)
+    if tag != 0x30:
+        raise ValueError("not a SignedData")
+    while p < end:
+        tag, start, stop = _der(data, p, end)
+        if tag == 0xA0:  # certificates [0] IMPLICIT: the first element is the signer's certificate
+            cert_tag, _, cert_end = _der(data, start, stop)
+            if cert_tag != 0x30:
+                raise ValueError("not a certificate")
+            return bytes(data[start:cert_end])
+        p = stop
+    raise ValueError("no certificates")
+
+
+def _v1_certificates(path):
+    """One certificate (DER) per META-INF/*.RSA|*.DSA|*.EC signature file of the APK."""
+    certificates = []
+    with zipfile.ZipFile(path) as z:
+        for info in z.infolist():
+            if V1_SIGNATURE.match(info.filename) and 0 < info.file_size <= V1_SIGNATURE_MAX:
+                try:
+                    certificates.append(_pkcs7_first_certificate(z.read(info)))
+                except ValueError:
+                    continue
+    return certificates
+
+
+def _certificates_of(path):
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        pairs = _signing_block_pairs(f, f.tell())
+    for scheme in (SIG_BLOCK_V3, SIG_BLOCK_V2):
+        if pairs and scheme in pairs:
+            return _scheme_certificates(pairs[scheme])
+    return _v1_certificates(path)  # no signing block, or one without a v2/v3 scheme block
+
+
+def apk_signing_certificates(path):
+    """The lowercase sha256 hex of the signing certificate (DER) of every signer of the APK: the v3 block, else the
+    v2 block, else the v1 (JAR) signature. [] when the APK is unsigned or cannot be read; this never raises."""
+    try:
+        hashes = []
+        for certificate in _certificates_of(path):
+            digest = hashlib.sha256(certificate).hexdigest()
+            if digest not in hashes:
+                hashes.append(digest)
+        return hashes
+    except Exception:  # untrusted bytes: whatever goes wrong while reading them means "no certificate"
         return []
 
 

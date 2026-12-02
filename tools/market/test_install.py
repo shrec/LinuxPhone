@@ -27,6 +27,7 @@ import test_relay  # noqa: E402  (the fake relay and the helpers; it also loads 
 
 market, nostr = test_relay.market, test_relay.nostr
 run = test_relay.run
+port_tests = test_relay.load("test_revive_port_helpers", HERE.parent / "revive-port" / "test_revive_port.py")
 APP = "com.example.app"
 
 STUB = '''import hashlib, json, os, sys
@@ -117,11 +118,12 @@ class ApkServer:
         self.routes[path] = route
 
 
-def release_for(secret, payload, url, version="1.0", name=None):
-    """[asset, release, app] for APP whose asset describes `payload` and is downloaded from `url`."""
+def release_for(secret, payload, url, version="1.0", name=None, certificates=()):
+    """[asset, release, app] for APP whose asset describes `payload` (and names the signing certificate hashes in
+    `certificates`) and is downloaded from `url`."""
     info = {"package": APP, "version": version, "version_code": 1, "min_sdk": 21, "label": "Example App"}
     return market.build_events(secret, info, hashlib.sha256(payload).hexdigest(), len(payload), "app.apk", url,
-                               created_at=1700000000, name=name)
+                               created_at=1700000000, name=name, certificates=certificates)
 
 
 def without_size(secret, events):
@@ -224,6 +226,47 @@ class InstallTests(test_relay.RelayTestCase):
             code, out, _ = self.install(self.publish())
         self.assertEqual(code, 0)
         self.assertIn("score unavailable (no relay could be reached)", out)
+
+    # ------------------------------------------------------------ the signing certificate
+
+    def signed_payload(self, *certs):
+        """An APK (v2 signing block, one signer per certificate) served at /app.apk; returns its bytes."""
+        blocks = {port_tests.rp.SIG_BLOCK_V2: port_tests.scheme_value([[c] for c in certs])} if certs else {}
+        self.payload = port_tests.signed_apk(blocks)
+        self.http.serve("/app.apk", self.payload)
+        return self.payload
+
+    def test_a_matching_certificate_installs(self):
+        payload = self.signed_payload(port_tests.CERT_A)
+        events = release_for(self.secret, payload, self.http.url(), certificates=[port_tests.sha(port_tests.CERT_A)])
+        self.assertEqual(market.tag_values(events[0], "apk_certificate_hash"), [port_tests.sha(port_tests.CERT_A)])
+        code, out, err = self.install(self.publish(events))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.recorded()["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertIn("signing certificate matches", out)
+
+    def test_a_different_certificate_installs_nothing(self):
+        self.signed_payload(port_tests.CERT_B)  # the bytes the release names, but signed by another key
+        events = release_for(self.secret, self.payload, self.http.url(),
+                             certificates=[port_tests.sha(port_tests.CERT_A)])
+        keep = self.tmp / "kept.apk"
+        for extra in ((), ("--keep", str(keep))):
+            code, _, err = self.install(self.publish(events), *extra)
+            self.assertEqual(code, 1)
+            self.assertIn("FAIL: APK signing certificate %s does not match asset apk_certificate_hash %s" % (
+                port_tests.sha(port_tests.CERT_B), port_tests.sha(port_tests.CERT_A)), err)
+            self.assertIn("nothing was installed", err)
+            self.assert_nothing_installed()
+            self.assertFalse(keep.exists())
+
+    def test_an_asset_without_a_certificate_tag_installs_and_says_so(self):
+        for payload in (self.payload, self.signed_payload(port_tests.CERT_A)):  # unsigned bytes, then a signed APK
+            self.http.serve("/app.apk", payload)
+            code, out, err = self.install(self.publish(release_for(self.secret, payload, self.http.url())))
+            self.assertEqual(code, 0, err)
+            self.assertIn("note: the asset has no apk_certificate_hash tag", out)
+            self.assertNotIn("FAIL", err)
+            self.record.unlink()
 
     # ------------------------------------------------------------ nothing unverified is installed
 

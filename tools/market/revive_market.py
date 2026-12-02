@@ -233,8 +233,9 @@ def file_digest(path):
 # ---------------------------------------------------------------- release
 
 def build_events(secret, info, sha256, size, filename, url, channel="main", summary=None, name=None,
-                 license_id=None, repository=None, created_at=None):
-    """[asset, release, app] signed events. The tag names are the ones Zapstore's relay parses."""
+                 license_id=None, repository=None, created_at=None, certificates=()):
+    """[asset, release, app] signed events. The tag names are the ones Zapstore's relay parses. `certificates` are
+    the sha256 hex of the APK's signing certificates: one apk_certificate_hash tag each."""
     created_at = int(time.time()) if created_at is None else created_at
     package, version = info["package"], info["version"]
     asset_tags = [["i", package], ["x", sha256], ["version", version], ["f", PLATFORM], ["url", url],
@@ -242,6 +243,7 @@ def build_events(secret, info, sha256, size, filename, url, channel="main", summ
                   ["filename", filename]]
     if info.get("min_sdk") is not None:
         asset_tags.append(["min_platform_version", str(info["min_sdk"])])
+    asset_tags += [["apk_certificate_hash", certificate] for certificate in certificates]
     asset = nostr.sign_event(secret, KIND_ASSET, asset_tags, "", created_at)  # Zapstore rejects asset content
     release = nostr.sign_event(secret, KIND_RELEASE,
                                [["d", "%s@%s" % (package, version)], ["i", package], ["version", version],
@@ -260,9 +262,13 @@ def cmd_release(args):
     secret = load_secret()
     info = read_apk_info(args.apk)
     sha256, size = file_digest(args.apk)
+    certificates = apk_certificates(args.apk)
+    if not certificates:
+        sys.stderr.write("revive-market: no signing certificate could be read from %s: the asset gets no "
+                         "apk_certificate_hash tag\n" % args.apk)
     events = build_events(secret, info, sha256, size, os.path.basename(args.apk), args.url,
                           channel=args.channel, summary=args.summary, name=args.name,
-                          license_id=args.license, repository=args.repository)
+                          license_id=args.license, repository=args.repository, certificates=certificates)
     text = json.dumps(events, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="\n") as f:
@@ -284,7 +290,33 @@ def tag_values(event, name):
     return [t[1] for t in tags if isinstance(t, list) and len(t) >= 2 and t[0] == name and isinstance(t[1], str)]
 
 
-def verify_events(events, apk=None):
+def is_sha256_hex(value):
+    return len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def apk_certificates(apk):
+    """The sha256 hex of every signing certificate of the APK (revive-port's reader); [] when it has none."""
+    return load_port().apk_signing_certificates(apk)
+
+
+def check_certificate(asset, apk, problems, notes):
+    """Compare the asset's apk_certificate_hash tags with the APK's signing certificates: every tag must be among
+    them (a problem otherwise). An asset without the tag is only reported in `notes` (a list, or None)."""
+    wanted = tag_values(asset, "apk_certificate_hash")
+    if not wanted:
+        if notes is not None:
+            notes.append("the asset has no apk_certificate_hash tag: the APK's signing certificate was not checked")
+        return
+    have = apk_certificates(apk)
+    missing = [w for w in wanted if w not in have]
+    if missing:
+        problems.append("APK signing certificate %s does not match asset apk_certificate_hash %s" % (
+            ", ".join(have) if have else "(none readable)", ", ".join(missing)))
+    elif notes is not None:
+        notes.append("the APK's signing certificate matches the asset's apk_certificate_hash (%s)" % ", ".join(wanted))
+
+
+def verify_events(events, apk=None, notes=None):
     """Every problem found, as messages; an empty list means the release holds together."""
     if not isinstance(events, list):
         return ["the file must hold a JSON array of events"]
@@ -335,6 +367,9 @@ def verify_events(events, apk=None):
         pass  # already reported as a missing tag
     if a_version and r_version and a_version[0] != r_version[0]:
         problems.append("asset version (%s) != release version (%s)" % (a_version[0], r_version[0]))
+    for value in tag_values(asset, "apk_certificate_hash"):
+        if not is_sha256_hex(value):
+            problems.append("asset: tag 'apk_certificate_hash' (%s) is not a lowercase sha256 hex" % value)
     if apk is not None:
         try:
             sha256, size = file_digest(apk)
@@ -348,6 +383,7 @@ def verify_events(events, apk=None):
                 problems.append("asset: missing tag 'size' (cannot compare with the APK)")
             elif sizes[0] != str(size):
                 problems.append("APK size %d does not match asset size %s" % (size, sizes[0]))
+            check_certificate(asset, apk, problems, notes)
     return problems
 
 
@@ -361,7 +397,8 @@ def load_events(path):
 
 def cmd_verify(args):
     events = load_events(args.file)
-    problems = verify_events(events, args.apk)
+    notes = []
+    problems = verify_events(events, args.apk, notes)
     if problems:
         for p in problems:
             sys.stderr.write("FAIL: %s\n" % p)
@@ -369,6 +406,8 @@ def cmd_verify(args):
     release = next(e for e in events if e["kind"] == KIND_RELEASE)
     print("OK: %d events signed by %s, release %s" % (
         len(events), nostr.npub_encode(bytes.fromhex(release["pubkey"])), tag_values(release, "d")[0]))
+    for note in notes:
+        print("note: %s" % note)
     return 0
 
 
@@ -988,12 +1027,15 @@ def cmd_install(args):
     print("downloading %s (at most %d bytes)" % (url, limit))
     temp = download(url, directory, limit, args.timeout)  # next to the final location; removed on any failure
     try:
-        problems = verify_events(out, temp)
+        notes = []
+        problems = verify_events(out, temp, notes)  # sha256, size and the signing certificate
         if problems:
             for p in problems:
                 sys.stderr.write("FAIL: %s\n" % p)
             raise MarketError("the download does not match the release: nothing was installed")
         print("verified: sha256 %s, %d bytes match the release" % file_digest(temp))
+        for note in notes:
+            print("note: %s" % note)
         apk = temp
         if keep:
             try:
