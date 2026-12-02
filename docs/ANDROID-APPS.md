@@ -85,6 +85,12 @@ revive-android remove org.example.app                    # remove the app, its l
 - `remove` deletes `~/.local/share/revive-android/<package>`, the launcher entry and the ATL data directory
   `~/.local/share/android_translation_layer/<package>.apk_`.
 
+To get an app from the Nostr App Market into this sandbox, use `revive-market install` (also in the `android`
+bundle, `/usr/bin/revive-market`): `revive-market install org.example.app --author npub1... --grant network
+--sdk-int 24` fetches the signed release, prints your web-of-trust score for it, downloads the APK, checks its
+sha256 and size against the release, and only then hands it to `revive-android install` with the same `--grant`
+and `--sdk-int`. Nothing is installed when the check fails. See [MARKET.md](MARKET.md#install).
+
 ### Permission groups
 
 Android permissions map to groups. You can only grant a group the app requests in its manifest.

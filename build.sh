@@ -94,12 +94,22 @@ for a in $APPS; do
       APP_PKGS+=,$(grep -v '^$' "$SRC/out/atl/runtime-packages.txt" | paste -sd,)
       # revive-android (tools/atl) runs apps in bubblewrap behind a filtered xdg-dbus-proxy; it is a Python 3 script
       APP_PKGS+=,bubblewrap,xdg-dbus-proxy,python3
+      # revive-market (tools/market): the modules next to it in /usr/lib/revive/market, found through the
+      # /usr/bin symlink (it resolves its own path). The symlink is relative so it also works under any root.
+      # tests: tools/market/test_install.py runs this text with SRC and $1 set.
+      MARKET_INSTALL='mkdir -p "$1/usr/bin" "$1/usr/lib/revive/market" \
+        && for f in revive-market nostr.py relay.py wot.py; do \
+             tr -d "\r" < "$SRC/tools/market/$f" > "$1/usr/lib/revive/market/$f" || exit 1; done \
+        && chmod 0644 "$1/usr/lib/revive/market/nostr.py" "$1/usr/lib/revive/market/relay.py" "$1/usr/lib/revive/market/wot.py" \
+        && chmod 0755 "$1/usr/lib/revive/market/revive-market" \
+        && ln -sfn ../lib/revive/market/revive-market "$1/usr/bin/revive-market"'
       # tr -d '\r': a CRLF checkout on a Windows host must not break the #! line
       ANDROID_HOOK=(--customize-hook="tar -C \"\$1\" --no-same-owner --no-overwrite-dir -xzf \"$SRC/out/atl/atl-stage.tar.gz\" \
         && chroot \"\$1\" ldconfig" \
         --customize-hook="mkdir -p \"\$1/usr/lib/revive\" \
         && tr -d '\r' < \"$SRC/tools/atl/revive-android\" > \"\$1/usr/bin/revive-android\" && chmod 0755 \"\$1/usr/bin/revive-android\" \
-        && tr -d '\r' < \"$SRC/tools/revive-port/revive-port.py\" > \"\$1/usr/lib/revive/revive_port.py\" && chmod 0644 \"\$1/usr/lib/revive/revive_port.py\"") ;;
+        && tr -d '\r' < \"$SRC/tools/revive-port/revive-port.py\" > \"\$1/usr/lib/revive/revive_port.py\" && chmod 0644 \"\$1/usr/lib/revive/revive_port.py\"" \
+        --customize-hook="SRC=\"$SRC\"; $MARKET_INSTALL") ;;
     dotnet)
       # Shared .NET runtime in /usr/lib/dotnet. The download is cached on the /work volume and
       # checked against the pinned sha512 every build; a mismatch stops the build.

@@ -13,10 +13,11 @@ Everything is Python 3 standard library only and runs on the phone and on a PC:
 | `tools/market/nostr.py` | secp256k1, BIP-340 Schnorr sign/verify, NIP-01 event id/sign/verify, NIP-19 `npub`/`nsec` |
 | `tools/market/relay.py` | relay client: WebSocket (RFC 6455, `ws://` and `wss://`) and NIP-01 publish/query |
 | `tools/market/wot.py` | reviews (NIP-22 comments with a rating tag), NIP-02 follow lists and the web-of-trust score: pure functions |
-| `tools/market/revive-market` | the command line: `key`, `release`, `verify`, `publish`, `fetch`, `trust`, `review`, `reviews` |
+| `tools/market/revive-market` | the command line: `key`, `release`, `verify`, `publish`, `fetch`, `trust`, `review`, `reviews`, `install` |
 | `tools/market/test_market.py` | tests: `python tools/market/test_market.py` (Linux and Windows, no network) |
 | `tools/market/test_relay.py` | relay tests against an in-process fake relay: `python tools/market/test_relay.py` (no network) |
 | `tools/market/test_wot.py` | wot.py, trust list and review -> reviews tests, using that fake relay: `python tools/market/test_wot.py` (no network) |
+| `tools/market/test_install.py` | `install` against that fake relay, a local http server and a `revive-android` stub; build.sh's install commands: `python tools/market/test_install.py` (no network) |
 | `tools/market/bip340-test-vectors.csv` | the official BIP-340 vectors (bitcoin/bips, `bip-0340/test-vectors.csv`) |
 
 ## Commands
@@ -33,9 +34,11 @@ revive-market trust add|remove NPUB_OR_HEX
 revive-market trust list
 revive-market review APP_ID --author NPUB --rating 1-5 [--text TEXT] [--relay URL ...] [--timeout SECONDS]
 revive-market reviews APP_ID --author NPUB [--relay URL ...] [--depth 1|2] [--timeout SECONDS]
+revive-market install APP_ID [--author NPUB_OR_HEX] [--relay URL ...] [--grant GROUP[,GROUP]] [--sdk-int N]
+                      [--keep APK_PATH] [--timeout SECONDS]
 ```
 
-`trust`, `review` and `reviews` are described under "Reviews and trust" below.
+`trust`, `review` and `reviews` are described under "Reviews and trust" below, `install` under "Install".
 
 **Keys.** `key new` creates a random secret key in `$XDG_CONFIG_HOME/revive-market/key` (default
 `~/.config/revive-market/key`), as 64 hex characters, mode 0600 on POSIX (the directory 0700). It prints the
@@ -168,6 +171,48 @@ close handshake, a deadline per operation, frames over 4 MiB refused) and the NI
 waiting for `OK`, and `REQ` collecting `EVENT` until `EOSE` (or `CLOSED`, `NOTICE`, the time limit) and then
 `CLOSE`.
 
+## Install
+
+```
+revive-market install APP_ID [--author NPUB_OR_HEX] [--relay URL ...] [--grant GROUP[,GROUP]] [--sdk-int N]
+                      [--keep APK_PATH] [--timeout SECONDS]
+```
+
+`install` is the whole way from a market entry to an app in the sandbox ([ANDROID-APPS.md](ANDROID-APPS.md)):
+
+1. **Fetch**, exactly as `fetch` does and with the same author rule: with several authors and no `--author` it
+   lists them and stops, before anything is downloaded. The events are checked with the `verify` rules.
+2. **Trust line.** It prints `trust: APP_ID by NPUB: ...` with the score line `reviews` computes for that
+   author and app (depth 2, your trust list and key). No reviews, no roots or no reachable relay only change
+   the text of that line: it is information, not a gate, and the choice stays yours.
+3. **Download** the asset's `url` (`http://` or `https://`; `https://` verifies the certificate chain and host
+   name) with `urllib`, streaming into a temporary file `.revive-market-*.apk` in the folder of the final
+   location (the folder of `--keep`, else the system temporary folder). It reads at most the asset's `size` tag
+   (never more than 512 MB; also 512 MB when there is no size tag): a server that announces more in
+   `Content-Length`, or sends more than that, is dropped at once and nothing more is read. Redirects are followed
+   only to `http`/`https` and never from `https` down to `http`.
+4. **Verify** the file with the `verify --apk` code: its sha256 must equal the asset's `x` and its size the
+   asset's `size` (an asset without a `size` tag therefore fails here). On any mismatch the temporary file is
+   deleted, the `FAIL:` lines are printed and nothing is installed (exit 1).
+5. **Install** only a verified APK with `revive-android install APK`, passing `--grant` (as often as given) and
+   `--sdk-int` through, and exits with its status. `revive-android` is the one on `PATH`, else
+   `tools/atl/revive-android` next to this checkout; if neither exists the command fails before it contacts
+   anything. The temporary APK is deleted afterwards. `--keep APK_PATH` instead moves the verified APK to that
+   path and keeps it, also when the installation fails.
+
+Only the relays in the relay list and the asset's own `url` (and what it redirects to) are contacted. The download
+ignores the proxy variables of the environment (`http_proxy`, `https_proxy`, ...): it connects to the host in the
+`url` directly, so no proxy host is contacted either (Tor support is still not built). The
+download host learns your IP address and which file you asked for, as any web server would. The signature, the hash
+and the size say that the file is the one the author published; they do not say that the author is who you think
+it is (see "Trust").
+
+On the phone the `android` build bundle installs `revive-market` and its modules in `/usr/lib/revive/market/`
+with a symlink `/usr/bin/revive-market` (the command finds `nostr.py`, `relay.py` and `wot.py` next to the real
+file, and `revive-port` at `/usr/lib/revive/revive_port.py`). `tools/market/test_install.py` runs the command end
+to end against the fake relay, a local http server and a stub for `revive-android`, and runs build.sh's install
+commands into a temporary root (Linux only).
+
 ## Reviews and trust
 
 Trust is personal (docs/VISION.md): a rating counts by who gave it, first the keys the user trusts, then the keys
@@ -282,7 +327,7 @@ the APK's own signing certificate: trust rests on the Nostr key and the file has
 
 ## Not built yet
 
-- The market UI in the shell (browse, read and write reviews), install flow from a release, update checks.
+- The market UI in the shell (browse, read and write reviews) and update checks; the command line has `install`.
 - Tor (or any proxy) for relay connections: relays see your IP address today.
 - Lightning payments to developers.
 - Reproducible-build attestations. The author of an app is still the user's decision, made with `--author`.
@@ -295,5 +340,5 @@ the APK's own signing certificate: trust rests on the Nostr key and the file has
 - Checking a fetched release against the APK's signing certificate (see `apk_certificate_hash` above).
 - `apk_certificate_hash` and the other optional tags above; non-APK assets (Debian packages, PWAs).
 - Key backup and import tooling (a key file can be copied by hand; `nsec1...` is accepted in the key file).
-- `build.sh` does not install `relay.py` or `wot.py` next to `nostr.py` in `/usr/lib/revive` yet; from a
-  checkout it works.
+- `install` has no resume of an interrupted download, no update check and no uninstall of its own (use
+  `revive-android remove`).

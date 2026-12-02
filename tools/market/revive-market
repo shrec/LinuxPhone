@@ -12,6 +12,8 @@
     revive-market trust list
     revive-market review APP_ID --author NPUB --rating 1-5 [--text TEXT] [--relay URL ...]
     revive-market reviews APP_ID --author NPUB [--relay URL ...] [--depth 1|2]
+    revive-market install APP_ID [--author NPUB] [--relay URL ...] [--grant GROUP[,GROUP]] [--sdk-int N]
+                          [--keep APK_PATH]
 
 The events use the NIP-82 (Software Applications) kinds and tag names Zapstore publishes: an asset (3063),
 a release (30063) and an app (32267). release, verify, key and trust work offline; publish, fetch, review and
@@ -21,16 +23,24 @@ $XDG_CONFIG_HOME/revive-market/key (default ~/.config/revive-market/key), mode 0
 A review is a NIP-22 comment (1111) on the app event with a rating tag (revive's convention, not a NIP); reviews
 scores them with your web of trust (wot.py): the keys in $XDG_CONFIG_HOME/revive-market/trust and your own key
 first, the keys they follow second, everyone else listed but never counted. There is no global rating.
+install is fetch, the trust score line of reviews, a download of the asset's url (the one host besides the relays
+that is contacted) checked against the asset's sha256 and size, and `revive-android install` for a verified APK.
 Python 3 standard library only. See docs/MARKET.md.
 """
 import argparse
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
+import urllib.parse
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -486,7 +496,10 @@ def newest(events):
     return min(events, key=lambda e: (-e["created_at"], e["id"]))
 
 
-def cmd_fetch(args):
+def fetch_release(args, action="write"):
+    """([asset, release, app], the author's hex key) for args.app_id, found on the relay list and run through
+    verify. One author rule for fetch and install: several authors and no --author lists them and stops. `action`
+    is what the caller would do with the events, for the refusal message."""
     app_id = args.app_id
     author = parse_author(args.author) if args.author else None
     sessions = connect_relays(relay_list(args.relay), args.timeout)
@@ -545,8 +558,13 @@ def cmd_fetch(args):
     if problems:
         for p in problems:
             sys.stderr.write("FAIL: %s\n" % p)
-        sys.stderr.write("revive-market: refusing to write what the relays sent: it does not pass verify\n")
-        return 1
+        raise MarketError("refusing to %s what the relays sent: it does not pass verify" % action)
+    return out, pub
+
+
+def cmd_fetch(args):
+    out, pub = fetch_release(args, "write")
+    release = out[1]
     text = json.dumps(out, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="\n") as f:
@@ -701,17 +719,17 @@ def describe(group):
     return text + (", mean %.2f" % group["mean"] if group["mean"] is not None else "")
 
 
-def cmd_reviews(args):
+def collect_reviews(author, app_id, relay_flags, timeout, depth):
+    """(web-of-trust result, number of relays asked, roots) for one app of one author (hex key)."""
     wot = load_wot()
-    author, app_id = parse_author(args.author), args.app_id
     where = wot.coordinate(author, app_id)
     roots = trust_roots()
-    sessions = connect_relays(relay_list(args.relay), args.timeout)
+    sessions = connect_relays(relay_list(relay_flags), timeout)
     if not sessions:
         raise MarketError("no relay could be reached")
     try:
         follows_of = {}
-        if args.depth == 2 and roots:
+        if depth == 2 and roots:
             lists = []
             for i in range(0, len(roots), 100):
                 batch = roots[i:i + 100]
@@ -733,19 +751,27 @@ def cmd_reviews(args):
         for session in sessions:
             session.close()
     result = wot.score(wot.parse_reviews(found.values(), author, app_id), roots, follows_of, author)
-    print("reviews of %s by %s (%d relay(s) asked, depth %d)" % (
-        app_id, nostr.npub_encode(bytes.fromhex(author)), len(sessions), args.depth))
+    return result, len(sessions), roots
+
+
+def score_line(result, roots, depth):
+    """The one line `reviews` prints about the score (also printed by `install`)."""
     if not roots:
-        print("you have no roots yet (no trusted keys, no key of your own): score unavailable. "
-              "Add keys with `revive-market trust add NPUB_OR_HEX`.")
-    elif result["score"] is None:
-        print("score: none yet (no review by your trusted keys%s)" % (
-            " or the keys they follow" if args.depth == 2 else ""))
-    else:
-        counted = result["trusted"]["count"] + result["second"]["count"]
-        print("score: %.2f / 5 (weighted mean of %d review%s: %d trusted, weight 1; %d second-degree, weight 0.5)" % (
-            result["score"], counted, "" if counted == 1 else "s", result["trusted"]["count"],
-            result["second"]["count"]))
+        return ("you have no roots yet (no trusted keys, no key of your own): score unavailable. "
+                "Add keys with `revive-market trust add NPUB_OR_HEX`.")
+    if result["score"] is None:
+        return "score: none yet (no review by your trusted keys%s)" % (" or the keys they follow" if depth == 2 else "")
+    counted = result["trusted"]["count"] + result["second"]["count"]
+    return "score: %.2f / 5 (weighted mean of %d review%s: %d trusted, weight 1; %d second-degree, weight 0.5)" % (
+        result["score"], counted, "" if counted == 1 else "s", result["trusted"]["count"], result["second"]["count"])
+
+
+def cmd_reviews(args):
+    author, app_id = parse_author(args.author), args.app_id
+    result, asked, roots = collect_reviews(author, app_id, args.relay, args.timeout, args.depth)
+    print("reviews of %s by %s (%d relay(s) asked, depth %d)" % (
+        app_id, nostr.npub_encode(bytes.fromhex(author)), asked, args.depth))
+    print(score_line(result, roots, args.depth))
     for name, label in (("trusted", "trusted (weight 1)"), ("second", "second-degree (weight 0.5)")):
         print("%s: %s" % (label, describe(result[name])))
         for review in result[name]["reviews"]:
@@ -757,6 +783,131 @@ def cmd_reviews(args):
     return 0
 
 
+# ---------------------------------------------------------------- install
+
+MAX_DOWNLOAD = 512 << 20  # the most install reads when the asset has no (usable) size tag, and the most ever
+
+
+def revive_android_command():
+    """The command that runs `revive-android`: the one on PATH, else the copy next to this checkout."""
+    found = shutil.which("revive-android")
+    if found:
+        return [found]
+    checkout = HERE.parent / "atl" / "revive-android"
+    if checkout.is_file():
+        return [sys.executable, str(checkout)]  # a checkout may have lost the executable bit
+    raise MarketError("revive-android not found (looked on PATH and at %s)" % checkout)
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Follows redirects to http(s) only, and never from https down to http."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl).scheme.lower()
+        if target not in ("http", "https"):
+            raise MarketError("the download redirects to %s, which is not http or https" % newurl)
+        if urllib.parse.urlsplit(req.full_url).scheme.lower() == "https" and target == "http":
+            raise MarketError("the download redirects from https to http (%s): refused" % newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download(url, directory, limit, timeout):
+    """Stream `url` into a new temporary file in `directory`, reading at most `limit` bytes; returns its path.
+    The file is removed again when anything goes wrong."""
+    # no environment proxies: only the asset's own host is contacted; https verifies certificates (default context)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Redirects)
+    fd, temp = tempfile.mkstemp(prefix=".revive-market-", suffix=".apk", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            try:
+                request = urllib.request.Request(url, headers={"User-Agent": "revive-market"})
+                with opener.open(request, timeout=timeout) as response:
+                    length = response.headers.get("Content-Length")
+                    if length and length.isascii() and length.isdigit() and int(length) > limit:
+                        raise MarketError("the server announces %s bytes, more than the %d the release allows"
+                                          % (length, limit))
+                    got = 0
+                    while True:
+                        chunk = response.read(min(1 << 16, limit + 1 - got))
+                        if not chunk:
+                            break
+                        got += len(chunk)
+                        if got > limit:
+                            raise MarketError("the download is larger than the %d bytes the release allows: stopped"
+                                              % limit)
+                        f.write(chunk)
+            except (OSError, ValueError, http.client.HTTPException) as e:  # URLError, HTTPError, timeouts
+                raise MarketError("cannot download %s: %s" % (url, e))
+    except BaseException:
+        remove_quietly(temp)
+        raise
+    return temp
+
+
+def remove_quietly(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def cmd_install(args):
+    android = revive_android_command()  # fail before downloading anything
+    out, pub = fetch_release(args, "install")
+    asset = out[0]
+    author = nostr.npub_encode(bytes.fromhex(pub))
+    try:  # information, not a gate: no reviews, no roots or no relay all still install
+        result, _asked, roots = collect_reviews(pub, args.app_id, args.relay, args.timeout, 2)
+        trust = score_line(result, roots, 2)
+    except MarketError as e:
+        trust = "score unavailable (%s)" % e
+    print("trust: %s by %s: %s" % (args.app_id, author, trust))
+    urls = tag_values(asset, "url")
+    if not urls:
+        raise MarketError("the asset has no url tag: nothing to download")
+    url = urls[0]
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise MarketError("the asset url %s is not an http or https address" % url)
+    sizes = tag_values(asset, "size")
+    limit = MAX_DOWNLOAD
+    if sizes and sizes[0].isascii() and sizes[0].isdigit():
+        limit = min(int(sizes[0]), MAX_DOWNLOAD)
+    keep = os.path.abspath(args.keep) if args.keep else None
+    directory = os.path.dirname(keep) if keep else tempfile.gettempdir()
+    if not os.path.isdir(directory):
+        raise MarketError("%s is not a folder" % directory)
+    print("downloading %s (at most %d bytes)" % (url, limit))
+    temp = download(url, directory, limit, args.timeout)  # next to the final location; removed on any failure
+    try:
+        problems = verify_events(out, temp)
+        if problems:
+            for p in problems:
+                sys.stderr.write("FAIL: %s\n" % p)
+            raise MarketError("the download does not match the release: nothing was installed")
+        print("verified: sha256 %s, %d bytes match the release" % file_digest(temp))
+        apk = temp
+        if keep:
+            try:
+                os.replace(temp, keep)
+            except OSError as e:
+                raise MarketError("cannot keep the APK at %s: %s" % (keep, e))
+            apk = keep
+        command = android + ["install", apk]
+        for group in args.grant:
+            command += ["--grant", group]
+        if args.sdk_int is not None:
+            command += ["--sdk-int", str(args.sdk_int)]
+        sys.stdout.flush()
+        sys.stderr.flush()
+        try:
+            return subprocess.call(command)
+        except OSError as e:
+            raise MarketError("cannot run revive-android: %s" % e)
+    finally:
+        remove_quietly(temp)  # gone after a failure or an install; already moved when --keep named a path
+
+
 # ---------------------------------------------------------------- command line
 
 def positive_float(text):
@@ -766,6 +917,16 @@ def positive_float(text):
         value = 0.0
     if not 0 < value <= 3600:  # also refuses inf and nan; a huge value overflows socket.settimeout
         raise argparse.ArgumentTypeError("%r is not a number of seconds between 0 and 3600" % text)
+    return value
+
+
+def positive_int(text):
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError("%r is not a positive number" % text)
     return value
 
 
@@ -828,6 +989,16 @@ def build_parser():
                      help="1: only your own keys count; 2: also the keys they follow (default)")
     rvs.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
     rvs.set_defaults(func=cmd_reviews)
+    ins = sub.add_parser("install", help="fetch an app's release, download and verify the APK, install it in the sandbox")
+    ins.add_argument("app_id", metavar="APP_ID")
+    ins.add_argument("--author", metavar="NPUB_OR_HEX", help="only this author's release")
+    ins.add_argument("--relay", action="append", metavar="URL", help="a relay (repeatable); replaces the relay list")
+    ins.add_argument("--grant", action="append", default=[], metavar="GROUP[,GROUP]",
+                     help="groups to grant, passed to revive-android install")
+    ins.add_argument("--sdk-int", type=positive_int, metavar="N", help="the SDK_INT the app sees, passed to revive-android")
+    ins.add_argument("--keep", metavar="APK_PATH", help="keep the verified APK at this path")
+    ins.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay or download operation")
+    ins.set_defaults(func=cmd_install)
     return parser
 
 
