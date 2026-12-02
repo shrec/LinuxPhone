@@ -12,9 +12,11 @@ Everything is Python 3 standard library only and runs on the phone and on a PC:
 |---|---|
 | `tools/market/nostr.py` | secp256k1, BIP-340 Schnorr sign/verify, NIP-01 event id/sign/verify, NIP-19 `npub`/`nsec` |
 | `tools/market/relay.py` | relay client: WebSocket (RFC 6455, `ws://` and `wss://`) and NIP-01 publish/query |
-| `tools/market/revive-market` | the command line: `key`, `release`, `verify`, `publish`, `fetch` |
+| `tools/market/wot.py` | reviews (NIP-22 comments with a rating tag), NIP-02 follow lists and the web-of-trust score: pure functions |
+| `tools/market/revive-market` | the command line: `key`, `release`, `verify`, `publish`, `fetch`, `trust`, `review`, `reviews` |
 | `tools/market/test_market.py` | tests: `python tools/market/test_market.py` (Linux and Windows, no network) |
 | `tools/market/test_relay.py` | relay tests against an in-process fake relay: `python tools/market/test_relay.py` (no network) |
+| `tools/market/test_wot.py` | wot.py, trust list and review -> reviews tests, using that fake relay: `python tools/market/test_wot.py` (no network) |
 | `tools/market/bip340-test-vectors.csv` | the official BIP-340 vectors (bitcoin/bips, `bip-0340/test-vectors.csv`) |
 
 ## Commands
@@ -27,7 +29,13 @@ revive-market release APK --url URL [--channel main] [--summary TEXT] [--name NA
 revive-market verify FILE.json [--apk APK]
 revive-market publish FILE.json [--relay URL ...] [--timeout SECONDS]
 revive-market fetch APP_ID [--relay URL ...] [--author NPUB_OR_HEX] [-o FILE.json] [--timeout SECONDS]
+revive-market trust add|remove NPUB_OR_HEX
+revive-market trust list
+revive-market review APP_ID --author NPUB --rating 1-5 [--text TEXT] [--relay URL ...] [--timeout SECONDS]
+revive-market reviews APP_ID --author NPUB [--relay URL ...] [--depth 1|2] [--timeout SECONDS]
 ```
+
+`trust`, `review` and `reviews` are described under "Reviews and trust" below.
 
 **Keys.** `key new` creates a random secret key in `$XDG_CONFIG_HOME/revive-market/key` (default
 `~/.config/revive-market/key`), as 64 hex characters, mode 0600 on POSIX (the directory 0700). It prints the
@@ -148,7 +156,8 @@ proxy is not built yet, so use a VPN if the IP address matters.
 
 The signature proves that the holder of a key published the release and that nobody changed it, and `verify
 --apk` proves the APK is the one the release describes. It does not prove that the key belongs to the developer
-you have in mind: that stays the user's decision (hence `--author`). Ratings and a web of trust are not built yet.
+you have in mind: that stays the user's decision (hence `--author`). Signed reviews weighed by a personal web of
+trust help with that choice: see "Reviews and trust" below.
 
 ### relay.py
 
@@ -158,6 +167,96 @@ you have in mind: that stays the user's decision (hence `--author`). Ratings and
 close handshake, a deadline per operation, frames over 4 MiB refused) and the NIP-01 client messages: `EVENT`
 waiting for `OK`, and `REQ` collecting `EVENT` until `EOSE` (or `CLOSED`, `NOTICE`, the time limit) and then
 `CLOSE`.
+
+## Reviews and trust
+
+Trust is personal (docs/VISION.md): a rating counts by who gave it, first the keys the user trusts, then the keys
+those follow, instead of one global score that fake accounts can buy. Implemented in `tools/market/wot.py`
+(pure functions: no network, no files) and the `trust`, `review` and `reviews` commands.
+
+```
+revive-market trust add|remove NPUB_OR_HEX
+revive-market trust list
+revive-market review APP_ID --author NPUB --rating 1-5 [--text TEXT] [--relay URL ...] [--timeout SECONDS]
+revive-market reviews APP_ID --author NPUB [--relay URL ...] [--depth 1|2] [--timeout SECONDS]
+```
+
+### The review format
+
+A review is a NIP-22 comment, **kind 1111**, on the app event (kind 32267) of the app's author. Content is the
+review text (it may be empty). Tags:
+
+| Tag | Value |
+|---|---|
+| `A` | `32267:<app author pubkey hex>:<app id>`, the root: the app event's coordinate |
+| `K` | `32267` |
+| `a` | the same coordinate (the parent is the app event too) |
+| `k` | `32267` |
+| `P` | the app author's pubkey, hex |
+| `rating` | one integer from `1` to `5`, as text |
+
+**The `rating` tag is revive's own convention. It is not a NIP.** Other NIP-22 clients ignore it and show the
+review as an ordinary comment with its text, so a review stays readable everywhere. A review is a regular event
+signed with the reviewer's key, so `relay.py` checks id and signature before wot.py sees it.
+
+`wot.py` accepts an event as a review only when it is kind 1111, has exactly one `rating` tag whose value is one
+of `1`, `2`, `3`, `4`, `5` (the exact text: `0`, `6`, ` 3`, `+3`, `3.0` are not ratings) and exactly one `A` tag
+equal to the coordinate of the app asked about. Anything else is ignored, and a malformed newer event does not
+replace an older valid review. Only the newest review of each reviewer key counts for an app (`created_at`; on a
+tie the lowest id wins, as in NIP-01), so changing your mind is publishing a new review.
+
+### The trust list
+
+`$XDG_CONFIG_HOME/revive-market/trust` (default `~/.config/revive-market/trust`): one key per line, hex (an `npub1...`
+is accepted too), `#` starts a comment, blank lines are ignored; a line that is not a key is reported and
+skipped. `trust add` and `trust remove` take an `npub1...` or 64 hex characters and change only the lines that
+hold that key (comments stay); `trust list` prints the keys as npub and hex. The **roots** of the web of trust are
+the keys in this file plus the user's own key, if one exists (`key new`). Nothing is trusted by default and no
+list is shipped: the user decides.
+
+### The score
+
+`reviews` asks the relays for kind 1111 with `#A` = the coordinate (every event is signature-checked by
+`relay.py`). With `--depth 2` (the default) it also fetches the roots' NIP-02 follow lists (kind 3, the newest of
+each root; `p` tags with 64-hex keys) and asks, by name, for the reviews of the roots and of the keys they follow,
+so strangers' reviews cannot crowd the ones that count out of a relay's answer. Each review lands in one group:
+
+| Group | Who | Weight |
+|---|---|---|
+| trusted | a root | 1 |
+| second | a key a root follows that is not itself a root (follows are not followed further) | 0.5 |
+| others | everyone else | counted and listed in the breakdown, **never part of the score** |
+
+The score is the weighted mean of trusted and second, `(sum of rating * weight) / (sum of weights)`, from 1 to 5, or
+**none** when there are no such reviews. `--depth 1` uses the roots only. The app author's own review never counts,
+whatever else they are (even a root, even followed by one): it is reported on its own line.
+
+`reviews` prints the score, the count and mean of each group, and each trusted and second-degree review as npub,
+rating and the first line of its text. With no roots it says `you have no roots yet` and that the score is
+unavailable: add keys with `trust add`. Example:
+
+```
+reviews of com.example.app by npub1... (3 relay(s) asked, depth 2)
+score: 4.00 / 5 (weighted mean of 3 reviews: 2 trusted, weight 1; 1 second-degree, weight 0.5)
+trusted (weight 1): 2 reviews, mean 4.50
+  npub1...  4  solid
+  npub1...  5  great
+second-degree (weight 0.5): 1 review, mean 2.00
+  npub1...  2  meh
+others (not counted): 5 reviews, mean 1.00
+```
+
+### Why there is no global rating
+
+Anyone can create a Nostr key for free, so any average over all reviews is for sale: fifty new keys rating an app 1
+(or 5) move a global mean as much as fifty real users. Here those keys land in "others", which never enters the
+score, however many they are (a test publishes fifty and checks that the score does not change). A key counts only
+when the user, or someone the user trusts, vouches for it by following it. The cost: with few roots the score is
+often "none" for an app nobody you trust has reviewed, and it is only as good as the keys you chose. The
+breakdown shows how many reviews were left out so that the user can see that, instead of a number that hides it.
+
+Not built: the market UI, Tor (relays learn your IP address and the app you ask about), Lightning. See "Not built
+yet" below.
 
 ## Zapstore compatibility
 
@@ -176,20 +275,25 @@ the APK's own signing certificate: trust rests on the Nostr key and the file has
 - `nostr.py` carries a `ponytail:` comment: the pure-Python signer is not constant-time. That is acceptable for
   a command line tool signing on the user's own device; the upgrade path is libsecp256k1 through `ctypes`.
 - The signature check in `verify` proves the events were signed by the holder of the pubkey and not changed. It
-  does not say that the pubkey is the real developer: that is what the web of trust below is for.
+  does not say that the pubkey is the real developer: choosing the author (`--author`) and the keys you trust
+  (`trust add`) is the user's decision, see "Reviews and trust" above.
+- Review text is written by strangers. `reviews` prints only the first line of it, with control and format
+  characters replaced by `?`, so a review cannot move the cursor or recolour the terminal.
 
 ## Not built yet
 
-- Ratings and a web of trust (whose rating counts for whom), reproducible-build attestations. Until then the
-  author of an app is the user's decision, made with `--author`.
+- The market UI in the shell (browse, read and write reviews), install flow from a release, update checks.
 - Tor (or any proxy) for relay connections: relays see your IP address today.
+- Lightning payments to developers.
+- Reproducible-build attestations. The author of an app is still the user's decision, made with `--author`.
+- A web of trust beyond two steps, importing a follow list into the trust list, reviews of a single release (a
+  review is of the app), replies to reviews, and a "report this app" flow.
 - Relay discovery (NIP-65 relay lists), relay authentication (NIP-42), a local cache of fetched releases,
   Blossom/other mirrors for the APK itself (the `url` tag is whatever the developer wrote).
 - Fetching and publishing one asset per release only; a release with several assets keeps the one for
   `android-arm64-v8a`.
 - Checking a fetched release against the APK's signing certificate (see `apk_certificate_hash` above).
-- The market UI in the shell, install flow from a release, update checks.
-- Lightning payments to developers.
 - `apk_certificate_hash` and the other optional tags above; non-APK assets (Debian packages, PWAs).
 - Key backup and import tooling (a key file can be copied by hand; `nsec1...` is accepted in the key file).
-- `build.sh` does not install `relay.py` next to `nostr.py` in `/usr/lib/revive` yet; from a checkout it works.
+- `build.sh` does not install `relay.py` or `wot.py` next to `nostr.py` in `/usr/lib/revive` yet; from a
+  checkout it works.

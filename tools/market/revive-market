@@ -8,12 +8,19 @@
     revive-market verify FILE.json [--apk APK]
     revive-market publish FILE.json [--relay URL ...]
     revive-market fetch APP_ID [--relay URL ...] [--author NPUB_OR_HEX] [-o FILE.json]
+    revive-market trust add|remove NPUB_OR_HEX
+    revive-market trust list
+    revive-market review APP_ID --author NPUB --rating 1-5 [--text TEXT] [--relay URL ...]
+    revive-market reviews APP_ID --author NPUB [--relay URL ...] [--depth 1|2]
 
 The events use the NIP-82 (Software Applications) kinds and tag names Zapstore publishes: an asset (3063),
-a release (30063) and an app (32267). release, verify and key work offline; publish and fetch talk to Nostr
-relays (relay.py): --relay URL (repeatable), else $XDG_CONFIG_HOME/revive-market/relays, else three built-in
-defaults, and only the relays in that list are contacted. The secret key lives in
+a release (30063) and an app (32267). release, verify, key and trust work offline; publish, fetch, review and
+reviews talk to Nostr relays (relay.py): --relay URL (repeatable), else $XDG_CONFIG_HOME/revive-market/relays,
+else three built-in defaults, and only the relays in that list are contacted. The secret key lives in
 $XDG_CONFIG_HOME/revive-market/key (default ~/.config/revive-market/key), mode 0600, and is never printed.
+A review is a NIP-22 comment (1111) on the app event with a rating tag (revive's convention, not a NIP); reviews
+scores them with your web of trust (wot.py): the keys in $XDG_CONFIG_HOME/revive-market/trust and your own key
+first, the keys they follow second, everyone else listed but never counted. There is no global rating.
 Python 3 standard library only. See docs/MARKET.md.
 """
 import argparse
@@ -23,6 +30,7 @@ import json
 import os
 import sys
 import time
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -31,10 +39,12 @@ SYSTEM_PORT = "/usr/lib/revive/revive_port.py"  # installed next to revive-andro
 REPO_PORT = HERE.parent / "revive-port" / "revive-port.py"  # a checkout
 SYSTEM_NOSTR = "/usr/lib/revive/nostr.py"
 SYSTEM_RELAY = "/usr/lib/revive/relay.py"
+SYSTEM_WOT = "/usr/lib/revive/wot.py"
 DEFAULT_RELAYS = ("wss://relay.zapstore.dev", "wss://relay.damus.io", "wss://nos.lol")
 
 KIND_ASSET, KIND_RELEASE, KIND_APP = 3063, 30063, 32267
-KIND_NAMES = {KIND_ASSET: "asset", KIND_RELEASE: "release", KIND_APP: "app"}
+KIND_NAMES = {KIND_ASSET: "asset", KIND_RELEASE: "release", KIND_APP: "app"}  # a release file holds one of each
+KIND_COMMENT = 1111  # a review (NIP-22 comment); not in KIND_NAMES: verify wants exactly one of each of those
 PLATFORM = "android-arm64-v8a"  # ATL runs arm64 and Java-only APKs on revive
 APK_MIME = "application/vnd.android.package-archive"
 
@@ -70,6 +80,17 @@ def load_relay():
     if _relay_module is None:
         _relay_module = _load_module("relay", (HERE / "relay.py", SYSTEM_RELAY))
     return _relay_module
+
+
+_wot_module = None
+
+
+def load_wot():
+    """wot.py (reviews and the web-of-trust score), loaded on first use."""
+    global _wot_module
+    if _wot_module is None:
+        _wot_module = _load_module("wot", (HERE / "wot.py", SYSTEM_WOT))
+    return _wot_module
 
 
 # ---------------------------------------------------------------- keys
@@ -406,18 +427,18 @@ def gather(sessions, filters):
 
 # ---------------------------------------------------------------- publish
 
-def cmd_publish(args):
-    events = load_events(args.file)
-    problems = verify_events(events)
-    if problems:
-        for p in problems:
-            sys.stderr.write("FAIL: %s\n" % p)
-        sys.stderr.write("revive-market: refusing to publish %s: it does not pass verify\n" % args.file)
-        return 1
+def event_label(event):
+    """What an event is called in the per-relay report."""
+    return KIND_NAMES.get(event["kind"]) or ("review" if event["kind"] == KIND_COMMENT else "kind %d" % event["kind"])
+
+
+def send_events(events, urls, timeout):
+    """Send every event to every relay in `urls`, print one line per relay and event, and return how many relays
+    accepted all of them."""
     module = load_relay()
     complete = 0
-    for url in relay_list(args.relay):
-        session, statuses = module.Relay(url, timeout=args.timeout), []
+    for url in urls:
+        session, statuses = module.Relay(url, timeout=timeout), []
         try:
             session.connect()
             for event in events:
@@ -428,10 +449,21 @@ def cmd_publish(args):
         finally:
             session.close()
         for event, status in zip(events, statuses):
-            print("%s  %-7s %s  %s" % (url, KIND_NAMES[event["kind"]], event["id"][:12], status))
+            print("%s  %-7s %s  %s" % (url, event_label(event), event["id"][:12], status))
         if all(s == "accepted" for s in statuses):
             complete += 1
-    return 0 if complete else 1
+    return complete
+
+
+def cmd_publish(args):
+    events = load_events(args.file)
+    problems = verify_events(events)
+    if problems:
+        for p in problems:
+            sys.stderr.write("FAIL: %s\n" % p)
+        sys.stderr.write("revive-market: refusing to publish %s: it does not pass verify\n" % args.file)
+        return 1
+    return 0 if send_events(events, relay_list(args.relay), args.timeout) else 1
 
 
 # ---------------------------------------------------------------- fetch
@@ -527,6 +559,204 @@ def cmd_fetch(args):
     return 0
 
 
+# ---------------------------------------------------------------- trust list
+
+def trust_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base) / "revive-market" / "trust"
+
+
+def trust_key_of(line):
+    """The hex key on a trust-list line ('#' starts a comment), or None for a blank, comment or unreadable line."""
+    item = line.split("#", 1)[0].strip()
+    if not item:
+        return None
+    try:
+        return parse_author(item)
+    except MarketError:
+        return None
+
+
+def read_trust_lines():
+    try:
+        return trust_path().read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        raise MarketError("cannot read %s: %s" % (trust_path(), e))
+
+
+def read_trust():
+    """The trusted hex keys in file order, without duplicates. A line that is not a key is reported and skipped."""
+    keys = []
+    for number, line in enumerate(read_trust_lines(), 1):
+        key = trust_key_of(line)
+        if key is None:
+            if line.split("#", 1)[0].strip():
+                sys.stderr.write("revive-market: %s line %d is not an npub or hex key: skipped\n" % (trust_path(), number))
+        elif key not in keys:
+            keys.append(key)
+    return keys
+
+
+def write_trust_lines(lines):
+    path = trust_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".new")
+    try:
+        with open(str(temp), "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(line + "\n" for line in lines))
+        os.replace(str(temp), str(path))
+    except OSError as e:
+        raise MarketError("cannot write %s: %s" % (path, e))
+
+
+def trust_arg(text):
+    try:
+        return parse_author(text)
+    except MarketError:
+        raise MarketError("%s is not an npub1... or 64 hex characters" % text)
+
+
+def own_pubkey():
+    """The hex public key of the user's own key, or None when there is no key file yet."""
+    if not key_path().is_file():
+        return None
+    return nostr.pubkey_from_secret(load_secret()).hex()
+
+
+def trust_roots():
+    """The roots of the web of trust: the trust list plus the user's own key."""
+    roots, own = read_trust(), own_pubkey()
+    if own and own not in roots:
+        roots.append(own)
+    return roots
+
+
+def cmd_trust_add(args):
+    key = trust_arg(args.key)
+    label = nostr.npub_encode(bytes.fromhex(key))
+    if key in read_trust():
+        print("already trusted: %s" % label)
+        return 0
+    write_trust_lines(read_trust_lines() + [key])
+    print("trusted: %s" % label)
+    return 0
+
+
+def cmd_trust_remove(args):
+    key = trust_arg(args.key)
+    lines = read_trust_lines()
+    kept = [line for line in lines if trust_key_of(line) != key]
+    if len(kept) == len(lines):
+        raise MarketError("%s is not in the trust list" % nostr.npub_encode(bytes.fromhex(key)))
+    write_trust_lines(kept)
+    print("removed: %s" % nostr.npub_encode(bytes.fromhex(key)))
+    return 0
+
+
+def cmd_trust_list(args):
+    keys, own = read_trust(), own_pubkey()
+    for key in keys:
+        print("%s  %s" % (nostr.npub_encode(bytes.fromhex(key)), key))
+    if own:
+        print("%s  %s  (your own key: always a root)" % (nostr.npub_encode(bytes.fromhex(own)), own))
+    if not keys and not own:
+        print("no roots yet: add keys with `revive-market trust add NPUB_OR_HEX`")
+    return 0
+
+
+# ---------------------------------------------------------------- reviews
+
+def rating_value(text):
+    if text not in ("1", "2", "3", "4", "5"):
+        raise argparse.ArgumentTypeError("%r is not a rating from 1 to 5" % text)
+    return int(text)
+
+
+def one_line(text, limit=120):
+    """The first line of untrusted text, safe to print: control and format characters become '?'."""
+    lines = text.strip().splitlines()
+    line = "".join("?" if unicodedata.category(c)[0] == "C" else c for c in (lines[0] if lines else ""))
+    if len(line) > limit:
+        line = line[:limit - 3] + "..."
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    return line.encode(encoding, "replace").decode(encoding, "replace")
+
+
+def cmd_review(args):
+    wot = load_wot()
+    author = parse_author(args.author)
+    secret = load_secret()
+    tags = wot.review_tags(author, args.app_id, args.rating)
+    event = nostr.sign_event(secret, wot.KIND_COMMENT, tags, args.text)
+    sys.stderr.write("review of %s by %s (rating %d) signed by %s\n" % (
+        args.app_id, nostr.npub_encode(bytes.fromhex(author)), args.rating,
+        nostr.npub_encode(bytes.fromhex(event["pubkey"]))))
+    return 0 if send_events([event], relay_list(args.relay), args.timeout) else 1
+
+
+def describe(group):
+    text = "%d review%s" % (group["count"], "" if group["count"] == 1 else "s")
+    return text + (", mean %.2f" % group["mean"] if group["mean"] is not None else "")
+
+
+def cmd_reviews(args):
+    wot = load_wot()
+    author, app_id = parse_author(args.author), args.app_id
+    where = wot.coordinate(author, app_id)
+    roots = trust_roots()
+    sessions = connect_relays(relay_list(args.relay), args.timeout)
+    if not sessions:
+        raise MarketError("no relay could be reached")
+    try:
+        follows_of = {}
+        if args.depth == 2 and roots:
+            lists = []
+            for i in range(0, len(roots), 100):
+                batch = roots[i:i + 100]
+                lists += gather(sessions, [{"kinds": [wot.KIND_FOLLOWS], "authors": batch, "limit": 3 * len(batch)}])
+            follows_of = wot.parse_follow_list(lists)
+        found = {e["id"]: e for e in gather(sessions, [{"kinds": [wot.KIND_COMMENT], "#A": [where], "limit": 500}])}
+        # the newest reviews may all be strangers' (cheap to fake): ask for the reviews that count by name too
+        wanted = list(roots)
+        for root in roots:
+            wanted += sorted(k for k in follows_of.get(root, ()) if k not in wanted)
+        if len(wanted) > 1000:
+            sys.stderr.write("revive-market: %d keys count here, asking for the reviews of the first 1000\n" % len(wanted))
+            wanted = wanted[:1000]
+        for i in range(0, len(wanted), 100):
+            batch = wanted[i:i + 100]
+            for e in gather(sessions, [{"kinds": [wot.KIND_COMMENT], "#A": [where], "authors": batch, "limit": 200}]):
+                found[e["id"]] = e
+    finally:
+        for session in sessions:
+            session.close()
+    result = wot.score(wot.parse_reviews(found.values(), author, app_id), roots, follows_of, author)
+    print("reviews of %s by %s (%d relay(s) asked, depth %d)" % (
+        app_id, nostr.npub_encode(bytes.fromhex(author)), len(sessions), args.depth))
+    if not roots:
+        print("you have no roots yet (no trusted keys, no key of your own): score unavailable. "
+              "Add keys with `revive-market trust add NPUB_OR_HEX`.")
+    elif result["score"] is None:
+        print("score: none yet (no review by your trusted keys%s)" % (
+            " or the keys they follow" if args.depth == 2 else ""))
+    else:
+        counted = result["trusted"]["count"] + result["second"]["count"]
+        print("score: %.2f / 5 (weighted mean of %d review%s: %d trusted, weight 1; %d second-degree, weight 0.5)" % (
+            result["score"], counted, "" if counted == 1 else "s", result["trusted"]["count"],
+            result["second"]["count"]))
+    for name, label in (("trusted", "trusted (weight 1)"), ("second", "second-degree (weight 0.5)")):
+        print("%s: %s" % (label, describe(result[name])))
+        for review in result[name]["reviews"]:
+            print("  %s  %d  %s" % (nostr.npub_encode(bytes.fromhex(review["reviewer"])), review["rating"],
+                                    one_line(review["text"])))
+    print("others (not counted): %s" % describe(result["others"]))
+    if result["author"]["count"]:
+        print("the app author's own review (not counted): %s" % describe(result["author"]))
+    return 0
+
+
 # ---------------------------------------------------------------- command line
 
 def positive_float(text):
@@ -575,6 +805,29 @@ def build_parser():
     fet.add_argument("-o", "--output", help="write the JSON here instead of stdout")
     fet.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
     fet.set_defaults(func=cmd_fetch)
+    trust = sub.add_parser("trust", help="the keys whose reviews count for you (a local list)")
+    trust_sub = trust.add_subparsers(dest="trust_command", required=True)
+    for name, helptext, func in (("add", "trust a key", cmd_trust_add), ("remove", "stop trusting a key", cmd_trust_remove)):
+        one = trust_sub.add_parser(name, help=helptext)
+        one.add_argument("key", metavar="NPUB_OR_HEX")
+        one.set_defaults(func=func)
+    trust_sub.add_parser("list", help="print the trust list").set_defaults(func=cmd_trust_list)
+    rev = sub.add_parser("review", help="sign a review (rating 1-5) of an app and publish it to relays")
+    rev.add_argument("app_id", metavar="APP_ID")
+    rev.add_argument("--author", required=True, metavar="NPUB_OR_HEX", help="the app's author (whose app event is reviewed)")
+    rev.add_argument("--rating", required=True, type=rating_value, metavar="1-5")
+    rev.add_argument("--text", default="", help="the review text (may be empty)")
+    rev.add_argument("--relay", action="append", metavar="URL", help="a relay (repeatable); replaces the relay list")
+    rev.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
+    rev.set_defaults(func=cmd_review)
+    rvs = sub.add_parser("reviews", help="the reviews of an app, scored by your web of trust")
+    rvs.add_argument("app_id", metavar="APP_ID")
+    rvs.add_argument("--author", required=True, metavar="NPUB_OR_HEX", help="the app's author")
+    rvs.add_argument("--relay", action="append", metavar="URL", help="a relay (repeatable); replaces the relay list")
+    rvs.add_argument("--depth", type=int, choices=(1, 2), default=2,
+                     help="1: only your own keys count; 2: also the keys they follow (default)")
+    rvs.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
+    rvs.set_defaults(func=cmd_reviews)
     return parser
 
 
