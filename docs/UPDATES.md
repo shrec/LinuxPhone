@@ -58,7 +58,7 @@ deletes system snapshots older than the previous one.
 
 ## Phases
 
-1. Layout: `build.sh` writes the btrfs `userdata` image with `@revive/root-1`, `@home` and `revive/slots`; the
+1. Layout (built): `build.sh` writes the btrfs `userdata` image with `@revive/root-1`, `@home` and `revive/slots`; the
    initramfs mounts the slot's subvolume; `/etc/fstab` mounts `@home`. Changing to it wipes `userdata` once.
 2. `revive-update` and `revive-boot-ok.service`, with a test of the slot logic, and a measured rollback on the
    Mi A2 (a slot whose boot never reaches `revive-boot-ok` must fall back).

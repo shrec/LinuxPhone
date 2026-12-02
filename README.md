@@ -131,6 +131,10 @@ Needs Docker (Docker Desktop on Windows/macOS). On a Linux host, enable arm64 em
 On Windows, run this from Git Bash or WSL. The first build downloads the kernel and Debian, which takes a while.
 Later builds reuse the `linuxphone-work` Docker volume.
 
+`rootfs.img` is a btrfs image for the `userdata` partition: the system is the subvolume `@revive/root-1`, `/home` is
+the subvolume `@home`, and the file `revive/slots` names the system subvolume each boot slot mounts
+(see [docs/UPDATES.md](docs/UPDATES.md)). Flashing it replaces everything on `userdata` once.
+
 ### Build options
 
 Four options tune the Debian system. Set them in the environment

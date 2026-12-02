@@ -1,2 +1,4 @@
-# The image is small; systemd grows it to fill the userdata partition on first boot.
-LABEL=lp_root  /  ext4  defaults,x-systemd.growfs  0 1
+# userdata is btrfs (docs/UPDATES.md). The initramfs picks the root subvolume of the booted slot, so / has no
+# subvol option. The image is small; systemd grows it to fill the userdata partition on first boot.
+LABEL=lp_root  /      btrfs  defaults,x-systemd.growfs  0 0
+LABEL=lp_root  /home  btrfs  defaults,subvol=@home      0 0

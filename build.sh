@@ -178,9 +178,12 @@ rsvg-convert "$SRC/assets/logo.svg" | pngtopnm | pnmquant 224 2>/dev/null | pamt
   > "$K/drivers/video/logo/logo_linux_clut224.ppm"
 "${KMAKE[@]}" "$KERNEL_DEFCONFIG"
 cat "$SRC/devices/$DEVICE/kernel.config" >> "$W/kbuild/.config"
+# userdata is btrfs (docs/UPDATES.md) and the initramfs carries no modules: btrfs must be built in.
+KERNEL_FS_OPTS="CONFIG_BTRFS_FS=y"
+for opt in $KERNEL_FS_OPTS; do echo "$opt" >> "$W/kbuild/.config"; done
 "${KMAKE[@]}" olddefconfig
 # Kconfig silently drops options whose dependencies are missing; catch that here.
-grep '^CONFIG_' "$SRC/devices/$DEVICE/kernel.config" | while read -r opt; do
+{ grep '^CONFIG_' "$SRC/devices/$DEVICE/kernel.config"; for opt in $KERNEL_FS_OPTS; do echo "$opt"; done; } | while read -r opt; do
   grep -qx "$opt" "$W/kbuild/.config" || { echo "kernel option did not stick: $opt" >&2; exit 1; }
 done
 "${KMAKE[@]}" Image.gz dtbs modules
@@ -190,7 +193,7 @@ echo "== rootfs (Debian forky arm64)"
 R=$W/rootfs; rm -rf "$R"
 # Files: the OS-wide overlay, then the device's own (devices/<name>/rootfs) on top.
 mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free-firmware "${DPKGOPTS[@]}" \
-  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,wlr-randr${ZRAM_PKG}${APP_PKGS}${PACKAGES:+,$PACKAGES} \
+  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,btrfs-progs,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,wlr-randr${ZRAM_PKG}${APP_PKGS}${PACKAGES:+,$PACKAGES} \
   --customize-hook="for o in $SRC/rootfs $D/rootfs; do [ ! -d \$o ] || cp -r --no-preserve=mode,ownership \$o/. \"\$1\"/; done; chmod 755 \"\$1\"/usr/local/*bin/*" \
   "${ZRAM_HOOK[@]}" \
   "${ANDROID_HOOK[@]}" \
@@ -286,8 +289,9 @@ if [ "$BUILD_CAMERA" = 1 ]; then
 fi
 
 echo "== initramfs"
-# Mounts the rootfs by filesystem label, ignoring the root= the Android bootloader appends.
-I=$W/initramfs; rm -rf "$I"; mkdir -p "$I"/{bin,dev,proc,sys,root}
+# Mounts the rootfs by filesystem label, ignoring the root= the Android bootloader appends. The filesystem is
+# btrfs: the boot slot (androidboot.slot_suffix) picks which root subvolume becomes / (docs/UPDATES.md).
+I=$W/initramfs; rm -rf "$I"; mkdir -p "$I"/{bin,dev,proc,sys,root,top}
 cp "$R/usr/bin/busybox" "$I/bin/"
 # The kernel opens /dev/console for init before devtmpfs exists; without it init has no output.
 mknod -m 600 "$I/dev/console" c 5 1
@@ -296,9 +300,28 @@ cat > "$I/init" <<'INIT'
 /bin/busybox --install -s /bin
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
 exec </dev/console >/dev/console 2>&1
-for i in $(seq 100); do ROOT=$(findfs LABEL=lp_root 2>/dev/null) && break; sleep 0.1; done
 # On failure keep the message on screen: if init exits, the kernel panics and the phone reboots.
-mount -o rw "$ROOT" /root || { echo "revive: rootfs (LABEL=lp_root) not found"; while :; do sleep 3600; done; }
+fail() { echo "revive: $1"; while :; do sleep 3600; done; }
+for i in $(seq 100); do ROOT=$(findfs LABEL=lp_root 2>/dev/null) && break; sleep 0.1; done
+[ -n "$ROOT" ] || fail "rootfs (LABEL=lp_root) not found"
+# Slot letter from the bootloader's androidboot.slot_suffix (_a -> a, _b -> b); the slot's subvolume from
+# revive/slots on the top level of the filesystem ("a=root-1"). Anything missing or wrong: root-1.
+SLOT=$(sed -n 's/.*androidboot\.slot_suffix=_\([ab]\).*/\1/p' /proc/cmdline)
+NAME=root-1
+if mount -t btrfs -o ro,subvolid=5 "$ROOT" /top; then
+  if [ -n "$SLOT" ] && [ -f /top/revive/slots ]; then
+    WANT=$(sed -n "s/^$SLOT=//p" /top/revive/slots | tr -d ' \r' | head -n 1)
+    case $WANT in
+      ""|.*|*[!A-Za-z0-9._-]*) [ -z "$WANT" ] || echo "revive: bad subvolume name '$WANT' in revive/slots" ;;
+      *) if [ -d "/top/@revive/$WANT" ]; then NAME=$WANT; else echo "revive: subvolume @revive/$WANT does not exist"; fi ;;
+    esac
+  fi
+  umount /top
+else
+  echo "revive: cannot read the top level of $ROOT"
+fi
+echo "revive: slot ${SLOT:-unknown}: mounting subvolume @revive/$NAME"
+mount -t btrfs -o "rw,subvol=@revive/$NAME" "$ROOT" /root || fail "cannot mount subvolume @revive/$NAME of $ROOT"
 umount /proc /sys; mount --move /dev /root/dev
 exec switch_root /root /sbin/init
 INIT
@@ -312,7 +335,26 @@ cat "$KB/Image.gz" "$KB/dts/$DTB.dtb" > "$W/Image.gz-dtb"
 mkbootimg --kernel "$W/Image.gz-dtb" --ramdisk "$W/initramfs.cpio" --cmdline "$CMDLINE" \
   $BOOTIMG_ARGS -o "$OUT/boot.img"
 rm -f "$W/rootfs.raw"
-mkfs.ext4 -q -L lp_root -d "$R" "$W/rootfs.raw" 3G
+# userdata is btrfs (docs/UPDATES.md): subvolume @revive/root-1 is the system (with an empty /home), @home is
+# /home, and the plain file revive/slots says which subvolume each boot slot mounts. mkfs.btrfs --rootdir
+# builds this straight from a directory tree, with no loop mount, so it works in Docker without root tricks;
+# --subvol turns an existing subdirectory of that tree into a subvolume, so the tree is arranged first.
+# $R is only renamed (same filesystem, no copy) and so keeps every owner and mode; it is not used after this.
+mkfs_help=$(mkfs.btrfs --help 2>&1 || true)
+case $mkfs_help in
+  *--subvol*) ;;
+  *) echo "this mkfs.btrfs has no --subvol (btrfs-progs too old; the build container needs a newer one)" >&2; exit 1 ;;
+esac
+T=$W/btrfs-root; rm -rf "$T"; mkdir -p "$T/@revive" "$T/revive"
+mv "$R" "$T/@revive/root-1"
+mv "$T/@revive/root-1/home" "$T/@home"
+mkdir "$T/@revive/root-1/home"      # the empty mount point for @home
+chown --reference="$T/@home" "$T/@revive/root-1/home"
+chmod --reference="$T/@home" "$T/@revive/root-1/home"
+printf 'a=root-1\nb=root-1\n' > "$T/revive/slots"
+truncate -s 3G "$W/rootfs.raw"
+mkfs.btrfs -q -f -L lp_root --rootdir "$T" --subvol @revive/root-1 --subvol @home "$W/rootfs.raw"
+rm -rf "$T"
 img2simg "$W/rootfs.raw" "$OUT/rootfs.img"
 # Empty AVB vbmeta with flags=2 (verification disabled), as `avbtool make_vbmeta_image --flags 2` makes.
 python3 -c "import struct,sys; h=(b'AVB0'+struct.pack('>II',1,0)).ljust(120,b'\0')+struct.pack('>I',2); sys.stdout.buffer.write(h.ljust(4096,b'\0'))" > "$OUT/vbmeta.img"

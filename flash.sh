@@ -164,7 +164,7 @@ else
   if [ "$NO_USERDATA" -eq 1 ]; then
     echo "== skipping userdata (--no-userdata)"
   else
-    echo "== flash userdata"
+    echo "== flash userdata (btrfs image: replaces everything on the phone, home included)"
     fastboot -s "$SERIAL" flash userdata "$ROOTFS"
   fi
   echo "== boot the flashed kernel"
