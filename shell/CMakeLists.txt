@@ -79,6 +79,13 @@ add_test(NAME lockpin COMMAND tst_lockpin)
 
 if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS WaylandClient DBus LinguistTools)
+# BluetoothService against the fake backend: no BlueZ and no D-Bus connection needed at runtime. The service
+# sources are compiled into the test as well (the QML module Revive.System is only built with the shell);
+# revive_system_linux supplies createBluetoothBackend() for the service's default constructor. Linux only,
+# like revive_system_linux, so it is not in the WIN32 foreach below.
+qt_add_executable(tst_bluetooth tests/tst_bluetooth.cpp system/bluetoothservice.cpp system/bluetoothservice.h)
+target_link_libraries(tst_bluetooth PRIVATE revive_system_linux Qt6::QmlIntegration Qt6::Test)
+add_test(NAME bluetooth COMMAND tst_bluetooth)
 qt_add_executable(revive-shell src/main.cpp src/appmodel.cpp src/appmodel.h src/iconprovider.h
     src/toplevelmodel.cpp src/toplevelmodel.h
     src/thememodel.cpp src/thememodel.h src/languagemodel.cpp src/languagemodel.h src/osk.cpp src/osk.h

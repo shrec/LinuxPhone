@@ -122,3 +122,6 @@ std::unique_ptr<ModemBackend> createModemBackend(const DeviceProfile &profile);
 std::unique_ptr<OrientationBackend> createOrientationBackend(const DeviceProfile &profile);
 // profile.ambientLightBackend: "" or "iio-sensor-proxy" (the light sensor of net.hadess.SensorProxy; sensorproxybackend.cpp).
 std::unique_ptr<AmbientLightBackend> createAmbientLightBackend(const DeviceProfile &profile);
+// $REVIVE_BLUETOOTH_BACKEND: "" or "bluez" (BlueZ over the system bus; bluezbackend.cpp), or "fake" (a canned
+// controller for machines without BlueZ). There is no device.json key for it yet.
+std::unique_ptr<BluetoothBackend> createBluetoothBackend();

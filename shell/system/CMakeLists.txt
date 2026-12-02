@@ -2,7 +2,7 @@
 #
 # revive_system_core: abstract backends, the generic Linux backends and the profile-driven factories.
 # Qt6::Core only, so the unit tests (tst_deviceprofile) run headless on every host.
-qt_add_library(revive_system_core STATIC backend.h backends.h backends.cpp)
+qt_add_library(revive_system_core STATIC backend.h backends.h backends.cpp fakebluetoothbackend.h)
 target_include_directories(revive_system_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(revive_system_core PUBLIC revive_core)
 
@@ -15,7 +15,7 @@ if(UNIX AND NOT APPLE)
 find_package(Qt6 REQUIRED COMPONENTS DBus)
 qt_add_library(revive_system_linux STATIC linuxbackends.h linuxbackends.cpp
     iwdbackend.h iwdbackend.cpp modembackend.h modembackend.cpp sensorproxybackend.h sensorproxybackend.cpp
-    iioreader.h iioreader.cpp)
+    iioreader.h iioreader.cpp bluezbackend.h bluezbackend.cpp)
 target_link_libraries(revive_system_linux PUBLIC revive_system_core Qt6::DBus)
 
 qt_add_qml_module(revive_system
@@ -27,7 +27,7 @@ qt_add_qml_module(revive_system
             keysservice.h keysservice.cpp audioservice.h audioservice.cpp
             wifiservice.h wifiservice.cpp modemservice.h modemservice.cpp
             orientationservice.h orientationservice.cpp ambientlightservice.h ambientlightservice.cpp
-            sensorsservice.h sensorsservice.cpp
+            sensorsservice.h sensorsservice.cpp bluetoothservice.h bluetoothservice.cpp
             # The notifications server (org.freedesktop.Notifications); its model lives in revive_core.
             notificationsservice.h notificationsservice.cpp)
 target_link_libraries(revive_system PUBLIC revive_system_core revive_system_linux Qt6::Qml)

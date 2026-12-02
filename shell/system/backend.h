@@ -184,3 +184,62 @@ public:
     // Re-reads the modem now (an info follows).
     virtual void refresh() = 0;
 };
+
+// Bluetooth: one device as BlueZ (or a fake) knows it.
+struct BluetoothDevice {
+    QString address;          // "AA:BB:CC:DD:EE:FF"
+    QString name;             // the alias, else the name, else the address
+    QString icon;             // BlueZ Icon hint, e.g. "audio-headset", "input-keyboard"; "" when unknown
+    bool paired = false;
+    bool connected = false;
+    bool trusted = false;
+    int rssi = 0;             // dBm; 0 when unknown (not seen by the current discovery)
+};
+
+inline bool operator==(const BluetoothDevice &a, const BluetoothDevice &b)
+{
+    return a.address == b.address && a.name == b.name && a.icon == b.icon && a.paired == b.paired
+           && a.connected == b.connected && a.trusted == b.trusted && a.rssi == b.rssi;
+}
+inline bool operator!=(const BluetoothDevice &a, const BluetoothDevice &b) { return !(a == b); }
+
+// Bluetooth: everything the front class needs after one look at the controller.
+struct BluetoothState {
+    bool available = false;   // a controller (adapter) exists
+    bool powered = false;
+    bool discovering = false;
+    QList<BluetoothDevice> devices;  // unsorted; the front class sorts them
+};
+
+// What a Bluetooth backend reports. All handlers are called from the event loop.
+struct BluetoothHandlers {
+    std::function<void(const BluetoothState &state)> onState;
+    std::function<void(const QString &error)> onError;  // technical text, e.g. "pair: org.bluez.Error.AuthenticationFailed"
+    // The pairing agent asks the user to confirm (passkey >= 0: "does it show this number?") or to authorize
+    // (passkey -1). The backend holds the answer back until confirmPairing() is called.
+    std::function<void(const QString &address, const QString &name, int passkey)> onConfirmationRequested;
+    // A confirmation that was asked for is void (BlueZ cancelled it or it timed out).
+    std::function<void(const QString &address)> onConfirmationCancelled;
+};
+
+// Bluetooth backend. Everything is asynchronous and never throws: the state is pushed through `onState`
+// after start() and after every change, problems through `onError`. The discovery timeout, the sort order
+// and the QML API live in the front class (bluetoothservice.h).
+class BluetoothBackend {
+public:
+    virtual ~BluetoothBackend() = default;
+    virtual QString id() const = 0;
+    // Starts watching the controller; call once.
+    virtual void start(const BluetoothHandlers &handlers) = 0;
+    virtual void setPowered(bool on) = 0;
+    virtual void startDiscovery() = 0;
+    virtual void stopDiscovery() = 0;
+    // The device calls take the device address. pair() also marks the device trusted once it worked.
+    virtual void pair(const QString &address) = 0;
+    virtual void connectTo(const QString &address) = 0;
+    virtual void disconnectFrom(const QString &address) = 0;
+    // Removes the device (and its pairing).
+    virtual void forget(const QString &address) = 0;
+    // The user's answer to a confirmation the backend asked for with onConfirmationRequested.
+    virtual void confirmPairing(const QString &address, bool accept) = 0;
+};

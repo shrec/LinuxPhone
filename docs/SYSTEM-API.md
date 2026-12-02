@@ -14,7 +14,7 @@ import Revive.System
 
 Text { text: Battery.percent + "%" }                 // battery
 Text { text: "cpu " + SystemStats.cpuPercent + "%" } // load
-Slider { onMoved: Display.setPercent(value) }        // brightness (Display, Power, HardwareKeys, Audio, Wifi, Modem: see below)
+Slider { onMoved: Display.setPercent(value) }        // brightness (Display, Power, HardwareKeys, Audio, Wifi, Modem, Bluetooth: see below)
 ```
 
 (The items in the list at the bottom are not behind this layer yet; they move one by one.)
@@ -27,18 +27,19 @@ QML                    Battery.percent, Display.percent, Wifi.bars, Modem.state 
 front class            BatteryService, SystemStatsService, DisplayService,  shell/system/*service.*
   |                    PowerService, KeysService, AudioService,
   |                    WifiService, ModemService, OrientationService,
-  |                    AmbientLightService, SensorsService,
+  |                    AmbientLightService, SensorsService, BluetoothService,
   |                    NotificationsService (a D-Bus server, no backend; its model is NotificationModel in shell/src)
   |                    QML_SINGLETON, Q_PROPERTYs, timers, throttling, change detection
 backend interface      BatteryBackend, SystemStatsBackend, DisplayBackend,  shell/system/backend.h
   |                    PowerBackend, KeysBackend, AudioBackend,
   |                    WifiBackend, ModemBackend, OrientationBackend,
-  |                    AmbientLightBackend
+  |                    AmbientLightBackend, BluetoothBackend
 backend                PowerSupplyBatteryBackend, ProcSystemStatsBackend    shell/system/backends.*
   |                    LogindDisplayBackend, LogindPowerBackend,            shell/system/linuxbackends.*
   |                    EvdevKeysBackend, WpctlAudioBackend,
   |                    IwdWifiBackend                                       shell/system/iwdbackend.*
   |                    ModemManagerBackend                                  shell/system/modembackend.*
+  |                    BluezBluetoothBackend, FakeBluetoothBackend           shell/system/bluezbackend.*, fakebluetoothbackend.h
   |                    SensorProxyBackend, SensorProxyLightBackend          shell/system/sensorproxybackend.*
   |                    IioDeviceReader (used by SensorsService)             shell/system/iioreader.*
   |                    picked by createBatteryBackend(profile) ...
@@ -152,6 +153,15 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `bars` | 0-4 from `signalPercent` (`signalPercentToBars`: 1-25 one bar, 26-50 two, 51-75 three, 76-100 four) |
 | | `registered` | attached to a network (`registered`, `connected`, `connecting`, `disconnecting`) |
 | | `accessTechLabel` | `4G` for `lte`, `3G` for `umts`, `2G` for `gsm`, `5G` for `5gnr`, else `""` |
+| `Bluetooth` | `available` | a Bluetooth controller exists (BlueZ is running and has an adapter), also while it is off |
+| | `powered`, `discovering` | the adapter is on / a scan runs |
+| | `connectedName` | alias of the first connected device, `""` when none |
+| | `lastError` | text of the last failed request (`"what: org.bluez.Error.Name"`), `""` otherwise |
+| | devices model | `Bluetooth` is also the list model of the known and found devices (paired first, then by name). Roles `address`, `name`, `icon`, `paired`, `connected`, `trusted`, `rssi` (0 when unknown) |
+| | `setPowered(bool)`, `startDiscovery()`, `stopDiscovery()` | switch the adapter / scan for devices (stops itself after 30 s) / stop the scan |
+| | `pair(address)`, `connectTo(address)`, `disconnectFrom(address)`, `forget(address)` | pair / connect / disconnect / remove a device |
+| | `confirmPairing(address, accept)` | answers the pairing agent's question |
+| | `confirmationRequested(address, name, passkey)`, `confirmationCancelled(address)` | signals of the pairing agent (passkey -1: only permission is asked): see "Bluetooth" below |
 | `Orientation` | `available` | the device has an accelerometer |
 | | `orientation` | `normal`, `left-up`, `right-up`, `bottom-up`, `""` when unknown |
 | | `rotation` | screen rotation for it: 0, 90, 270 (180 for `bottom-up` only with `orientation.bottom_up`), -1 = keep the current one |
@@ -183,6 +193,88 @@ and re-reads with one asynchronous `GetManagedObjects`; a 30 s timer only catche
 Measured on the Mi A2 (2026-11-29) with no SIM detected yet: `available` true, `state` `failed`,
 `failedReason` `sim-missing`, `simPresent` false. The status bar then shows the dimmed, slashed cellular
 icon, and quick settings say "no SIM" ("SIM არ არის" in Georgian).
+
+### Bluetooth
+
+`Bluetooth` scans for devices, pairs, connects and forgets them. It is built like `Wifi`: the front class
+`BluetoothService` (`shell/system/bluetoothservice.*`) holds the properties and the list model, the backend
+(`BluetoothBackend` in `shell/system/backend.h`) is the transport. There is no UI in this layer; the Settings
+panel builds on it. Measured on the Mi A2: controller `hci0` (WCN3990), BlueZ 5.88, `bluetooth.service` active.
+
+```qml
+ListView { model: Bluetooth; delegate: Text { required property string name; text: name } }
+Button { onClicked: Bluetooth.startDiscovery() }
+Connections { target: Bluetooth
+    function onConfirmationRequested(address, name, passkey) { dialog.ask(address, name, passkey) }
+    function onConfirmationCancelled(address) { dialog.close() }
+}
+```
+
+| member | meaning |
+| --- | --- |
+| `available` | a controller (BlueZ adapter) exists, also while it is switched off; `false` without BlueZ or without an adapter |
+| `powered`, `discovering` | the adapter is on / a scan runs |
+| `connectedName` | alias of the first connected device (in list order), `""` when none |
+| `lastError` | text of the last failed request, `""` otherwise. Technical, with the BlueZ error name: `"pair: org.bluez.Error.AuthenticationFailed"`. Not translated. Every request clears it first |
+| devices model | `Bluetooth` is also the list model of the known and found devices. Roles `address` (`AA:BB:CC:DD:EE:FF`), `name` (alias, else name, else address), `icon` (BlueZ `Icon` hint such as `audio-headset`, `input-keyboard`, `phone`; `""` when unknown), `paired`, `connected`, `trusted`, `rssi` (dBm, 0 when unknown). Sorted: paired devices first, then the found ones, each group by name (case-insensitive, the address breaks ties) |
+| `setPowered(bool)` | switches the adapter on / off (off also ends a scan) |
+| `startDiscovery()` | scans; **stops itself after 30 s**, and calling it again restarts that time. Without a controller it only sets `lastError`. BlueZ refuses it while the adapter is off (`org.bluez.Error.NotReady` in `lastError`) |
+| `stopDiscovery()` | stops the scan now and cancels the 30 s stop |
+| `pair(address)` | starts pairing (`Device1.Pair`); the agent asks the user through `confirmationRequested`. A successful pairing sets `Trusted` |
+| `connectTo(address)`, `disconnectFrom(address)` | `Device1.Connect` / `Disconnect` |
+| `forget(address)` | `Adapter1.RemoveDevice`: the device and its pairing are gone |
+| `confirmPairing(address, accept)` | the user's answer to the pending request of that device |
+| `confirmationRequested(address, name, passkey)` | signal: the agent needs an answer. `passkey` is the number both screens show (0-999999, show it with six digits), `-1` when only permission is asked (`RequestAuthorization`) |
+| `confirmationCancelled(address)` | signal: that request is void (BlueZ cancelled it, or the 30 s ran out): close the dialog |
+
+Changes of the list: a new or vanished device, or a different sorted order, resets the model; otherwise only
+the row values change (`dataChanged`), so a signal strength that moves does not make the list jump.
+
+BlueZ backend (`bluez`, `shell/system/bluezbackend.*`, QtDBus on the system bus, part of
+`revive_system_linux`):
+
+- **Asynchronous.** Every call is a `QDBusPendingCallWatcher`; there is no `QDBusInterface` (its constructor
+  introspects synchronously) and nothing waits for a reply, so no D-Bus call blocks the UI thread. Errors go to
+  `lastError`.
+- **Reading.** One `GetManagedObjects` on `org.bluez` gives the first adapter (by object path, `hci0` on the
+  Mi A2) and the devices below it. After that `InterfacesAdded` / `InterfacesRemoved` and `PropertiesChanged`
+  update the cache and the list live. A 60 s re-read only catches a missed signal.
+- **No BlueZ, no adapter.** `available` is `false`, the list is empty and nothing is reported as an error. A
+  `QDBusServiceWatcher` on `org.bluez` clears the state when `bluetoothd` goes away; when it comes back, or an
+  adapter appears later (`InterfacesAdded` with `Adapter1`), everything is read again and the agent is
+  registered again.
+- **Requests.** `setPowered` sets `Adapter1.Powered`; `startDiscovery` / `stopDiscovery` call
+  `StartDiscovery` / `StopDiscovery` (a failed stop is not reported: the scan usually ended already);
+  `pair`, `connectTo`, `disconnectFrom` call `Pair` (timeout 120 s, it includes the user's answer), `Connect`
+  (30 s), `Disconnect` on the device's object path, found by its address.
+- **Fake.** `FakeBluetoothBackend` (`shell/system/fakebluetoothbackend.h`, header-only, in
+  `revive_system_core`) has no controller and needs no D-Bus: it applies every request at once and has hooks
+  to add, change and remove devices and to simulate the agent. `tst_bluetooth` uses it. On a machine without
+  BlueZ, `REVIVE_BLUETOOTH_BACKEND=fake` makes the shell use it with two sample devices; `bluez` (the default)
+  or an empty value gives BlueZ, an unknown value warns and falls back. There is no `device.json` key for the
+  Bluetooth backend yet (`DeviceProfile` does not have one).
+
+The pairing agent (`BluezAgent`, `org.bluez.Agent1` exported at `/revive/bluez_agent`):
+
+| BlueZ call | behaviour |
+| --- | --- |
+| registration | `AgentManager1.RegisterAgent(path, "DisplayYesNo")`, then `RequestDefaultAgent`. The capability must be `DisplayYesNo`: with `NoInputNoOutput` BlueZ would use Just Works and never ask, so the confirmation could not happen |
+| `RequestConfirmation(device, passkey)` | emits `confirmationRequested(address, name, passkey)`; the D-Bus reply is **delayed** (`setDelayedReply`) until `confirmPairing(address, accept)`: accept gives an empty reply, reject gives `org.bluez.Error.Rejected` |
+| `RequestAuthorization(device)` | the same with passkey `-1` |
+| `Cancel()` | replies `org.bluez.Error.Canceled` to every waiting request and emits `confirmationCancelled(address)` |
+| 30 s timeout | no answer within 30 s: `org.bluez.Error.Rejected` and `confirmationCancelled(address)` |
+| `RequestPinCode`, `RequestPasskey`, `DisplayPinCode`, `DisplayPasskey` | `org.bluez.Error.Rejected`: there is no PIN or passkey UI |
+| `AuthorizeService(device, uuid)` | allowed (empty reply) only for a device that is paired **and** trusted, `org.bluez.Error.Rejected` otherwise; it answers from the cached device list and never calls BlueZ |
+| `Release()` | drops the waiting requests (`confirmationCancelled` for each) |
+
+A second request for the same device replaces the first (which gets `Rejected`). After a successful `pair`, and
+after a pairing the user accepted that the other device started, the backend sets `Trusted` to `true`, so the
+device can connect again and use its services without asking.
+
+Tests: `tst_bluetooth` (Linux only, because it compiles `bluetoothservice.cpp` next to `revive_system_linux`)
+covers power, the discovery timeout (a short injected one, `setDiscoveryTimeoutMs`), list updates and order,
+pair / connect / disconnect / forget, a confirmation that is accepted or rejected and reaches the backend, and a
+cancel. It needs neither BlueZ nor a D-Bus connection.
 
 ### Orientation and screen rotation
 
@@ -450,5 +542,4 @@ without a display. The QML module itself (`revive_system`) is only built with th
 | --- | --- |
 | other sensors (proximity, magnetometer, gyroscope, ADCs) | `Sensors` lists and reads them (below); there is no dedicated singleton per sensor, the accelerometer is `Orientation`, the light sensor is `AmbientLight` |
 | notifications | done: `Notifications` serves `org.freedesktop.Notifications` (see "Notifications" above); no do-not-disturb, no inline reply, no notification sounds yet |
-| Bluetooth | only whether a controller exists (`SystemStats.bluetoothPresent`); no scanning, pairing or audio |
 | GPS | not implemented yet |
