@@ -1,17 +1,20 @@
 # revive-market: signed releases on Nostr
 
-First step of the decentralized App Market (docs/VISION.md, "A market without a center"). A developer
-describes an app release as signed Nostr events that anyone can verify. The events use the format
-Zapstore already publishes (NIP-82, Software Applications), so Zapstore's Android apps and revive's
-market speak one format. There is no server, no relay and no account: identity is a key.
+First steps of the decentralized App Market (docs/VISION.md, "A market without a center"). A developer
+describes an app release as signed Nostr events that anyone can verify, and moves them over Nostr relays. The
+events use the format Zapstore already publishes (NIP-82, Software Applications), so Zapstore's Android apps and
+revive's market speak one format. There is no server of our own and no account: identity is a key, storage is
+whatever public relays you choose.
 
 Everything is Python 3 standard library only and runs on the phone and on a PC:
 
 | File | What |
 |---|---|
 | `tools/market/nostr.py` | secp256k1, BIP-340 Schnorr sign/verify, NIP-01 event id/sign/verify, NIP-19 `npub`/`nsec` |
-| `tools/market/revive-market` | the command line: `key`, `release`, `verify` |
+| `tools/market/relay.py` | relay client: WebSocket (RFC 6455, `ws://` and `wss://`) and NIP-01 publish/query |
+| `tools/market/revive-market` | the command line: `key`, `release`, `verify`, `publish`, `fetch` |
 | `tools/market/test_market.py` | tests: `python tools/market/test_market.py` (Linux and Windows, no network) |
+| `tools/market/test_relay.py` | relay tests against an in-process fake relay: `python tools/market/test_relay.py` (no network) |
 | `tools/market/bip340-test-vectors.csv` | the official BIP-340 vectors (bitcoin/bips, `bip-0340/test-vectors.csv`) |
 
 ## Commands
@@ -22,6 +25,8 @@ revive-market key show
 revive-market release APK --url URL [--channel main] [--summary TEXT] [--name NAME]
                       [--license SPDX] [--repository URL] [-o FILE]
 revive-market verify FILE.json [--apk APK]
+revive-market publish FILE.json [--relay URL ...] [--timeout SECONDS]
+revive-market fetch APP_ID [--relay URL ...] [--author NPUB_OR_HEX] [-o FILE.json] [--timeout SECONDS]
 ```
 
 **Keys.** `key new` creates a random secret key in `$XDG_CONFIG_HOME/revive-market/key` (default
@@ -90,11 +95,75 @@ github.com/zapstore/relay, `pkg/events`: `app.go`, `app_release.go`, `app_asset.
 Events are NIP-01: `id` is the sha256 of `[0,pubkey,created_at,kind,tags,content]` as compact JSON with
 `ensure_ascii=False`; `sig` is a BIP-340 signature of the id with fresh random `aux_rand` (`os.urandom`).
 
+## Publish and fetch
+
+`publish FILE.json` runs the same checks as `verify` first and refuses a file that fails them (nothing is sent).
+Then it sends every event to every relay in the relay list and prints one line per relay and event:
+
+```
+wss://relay.example  asset   3f2a9c1d04b7  accepted
+wss://relay.example  release 9b01e2c7a5d3  rejected: blocked: not on the allow list
+wss://other.example  app     c44d90b1e7aa  unreachable: cannot connect: [Errno 111] Connection refused
+```
+
+It exits 0 only when at least one relay accepted all the events, so a file that reached one relay completely
+counts as published; a relay that took two of three does not count. `--timeout SECONDS` (default 10) limits each
+connect, handshake and answer.
+
+`fetch APP_ID` asks the relays for the app event (kind 32267, `#d` = APP_ID) and the release events (kind 30063,
+`#i` = APP_ID), both limited, keeps the newest release per author (`created_at`), asks for the assets named by
+that release's `e` tags (kind 3063, by id and author) and writes the `[asset, release, app]` array to stdout or
+`-o FILE.json`, in the order and shape `release` writes it. The result is run through the `verify` checks before
+anything is written, so `verify FILE.json` accepts it; `verify --apk` then ties it to the downloaded APK.
+
+- Without `--author`, fetch lists the authors that published the app (npub, app name, newest version). If there is
+  exactly one it fetches that release; with several it prints the list and exits 1: **it never picks an author
+  for you.** Run it again with `--author npub1...` (or 64 hex characters) to choose. With `--author` the relays
+  are asked for that author's events only.
+- Every event a relay sends is checked (id and signature, `nostr.check_event`) and must match the filter that
+  was asked for. Other events are dropped and counted ("dropped N invalid events" on stderr). A relay can hold
+  something back, but it cannot make you accept a forged or altered event.
+- A relay that is unreachable, times out, or ends with NOTICE or CLOSED is reported on stderr and the others
+  are still used; fetch fails only when no relay could be reached or when the result does not verify.
+
+### The relay list
+
+Precedence, first match wins, and **only the relays in that list are contacted**:
+
+1. `--relay URL` (repeatable) on the command line
+2. `$XDG_CONFIG_HOME/revive-market/relays` (default `~/.config/revive-market/relays`): one URL per line, `#`
+   starts a comment, blank lines are ignored; a file with no URL is an error, not a reason to use the defaults
+3. the built-in defaults: `wss://relay.zapstore.dev`, `wss://relay.damus.io`, `wss://nos.lol`
+
+URLs are `wss://` (the certificate chain and host name are always verified with `ssl.create_default_context()`;
+there is no option to turn that off) or `ws://` (unencrypted: a warning is printed unless it is `localhost`).
+
+### What the relays learn
+
+Every relay you contact sees your **IP address** and the **app ids you ask for** (and for `publish`, the signed
+events, which are public by design). With a few relays in the list, each of them learns that. Tor or another
+proxy is not built yet, so use a VPN if the IP address matters.
+
+### Trust
+
+The signature proves that the holder of a key published the release and that nobody changed it, and `verify
+--apk` proves the APK is the one the release describes. It does not prove that the key belongs to the developer
+you have in mind: that stays the user's decision (hence `--author`). Ratings and a web of trust are not built yet.
+
+### relay.py
+
+`tools/market/relay.py` is the client under `publish` and `fetch`, standard library only: a WebSocket client
+(RFC 6455) over `socket` and `ssl` (upgrade handshake with a random `Sec-WebSocket-Key` and a check of
+`Sec-WebSocket-Accept`, masked client frames, 7/16/64-bit lengths, continuation frames, ping answered with pong,
+close handshake, a deadline per operation, frames over 4 MiB refused) and the NIP-01 client messages: `EVENT`
+waiting for `OK`, and `REQ` collecting `EVENT` until `EOSE` (or `CLOSED`, `NOTICE`, the time limit) and then
+`CLOSE`.
+
 ## Zapstore compatibility
 
 The kinds (3063, 30063, 32267), the required tags and the `<i>@<version>` release `d` follow Zapstore's relay
 rules, so these events should be accepted by it and shown by Zapstore clients. Not yet tried against a real
-Zapstore relay: nothing in this step talks to the network. Optional Zapstore tags that are not written:
+Zapstore relay: the tests use a fake relay on 127.0.0.1, no network. Optional Zapstore tags that are not written:
 `icon`, `image`, `t`, `url` on the app; `supported_nip`, `variant`, `commit`, `min_allowed_version`,
 `min_allowed_version_code`, `target_platform_version`, `executable` on the asset.
 
@@ -111,9 +180,16 @@ the APK's own signing certificate: trust rests on the Nostr key and the file has
 
 ## Not built yet
 
-- Publishing events to relays and fetching them back (no relay code at all).
-- Ratings and a web of trust (whose rating counts for whom), reproducible-build attestations.
+- Ratings and a web of trust (whose rating counts for whom), reproducible-build attestations. Until then the
+  author of an app is the user's decision, made with `--author`.
+- Tor (or any proxy) for relay connections: relays see your IP address today.
+- Relay discovery (NIP-65 relay lists), relay authentication (NIP-42), a local cache of fetched releases,
+  Blossom/other mirrors for the APK itself (the `url` tag is whatever the developer wrote).
+- Fetching and publishing one asset per release only; a release with several assets keeps the one for
+  `android-arm64-v8a`.
+- Checking a fetched release against the APK's signing certificate (see `apk_certificate_hash` above).
 - The market UI in the shell, install flow from a release, update checks.
 - Lightning payments to developers.
 - `apk_certificate_hash` and the other optional tags above; non-APK assets (Debian packages, PWAs).
 - Key backup and import tooling (a key file can be copied by hand; `nsec1...` is accepted in the key file).
+- `build.sh` does not install `relay.py` next to `nostr.py` in `/usr/lib/revive` yet; from a checkout it works.

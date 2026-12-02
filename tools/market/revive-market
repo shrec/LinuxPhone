@@ -1,14 +1,18 @@
 #!/usr/bin/python3
-"""revive-market: describe an app release as signed Nostr events that anyone can verify.
+"""revive-market: describe an app release as signed Nostr events that anyone can verify, and move them over relays.
 
     revive-market key new [--force]
     revive-market key show
     revive-market release APK --url URL [--channel main] [--summary TEXT] [--name NAME]
                           [--license SPDX] [--repository URL] [-o FILE]
     revive-market verify FILE.json [--apk APK]
+    revive-market publish FILE.json [--relay URL ...]
+    revive-market fetch APP_ID [--relay URL ...] [--author NPUB_OR_HEX] [-o FILE.json]
 
 The events use the NIP-82 (Software Applications) kinds and tag names Zapstore publishes: an asset (3063),
-a release (30063) and an app (32267). Nothing is sent anywhere: no relays yet. The secret key lives in
+a release (30063) and an app (32267). release, verify and key work offline; publish and fetch talk to Nostr
+relays (relay.py): --relay URL (repeatable), else $XDG_CONFIG_HOME/revive-market/relays, else three built-in
+defaults, and only the relays in that list are contacted. The secret key lives in
 $XDG_CONFIG_HOME/revive-market/key (default ~/.config/revive-market/key), mode 0600, and is never printed.
 Python 3 standard library only. See docs/MARKET.md.
 """
@@ -26,6 +30,8 @@ HERE = Path(__file__).resolve().parent
 SYSTEM_PORT = "/usr/lib/revive/revive_port.py"  # installed next to revive-android by build.sh
 REPO_PORT = HERE.parent / "revive-port" / "revive-port.py"  # a checkout
 SYSTEM_NOSTR = "/usr/lib/revive/nostr.py"
+SYSTEM_RELAY = "/usr/lib/revive/relay.py"
+DEFAULT_RELAYS = ("wss://relay.zapstore.dev", "wss://relay.damus.io", "wss://nos.lol")
 
 KIND_ASSET, KIND_RELEASE, KIND_APP = 3063, 30063, 32267
 KIND_NAMES = {KIND_ASSET: "asset", KIND_RELEASE: "release", KIND_APP: "app"}
@@ -53,6 +59,17 @@ nostr = _load_module("nostr", (HERE / "nostr.py", SYSTEM_NOSTR))
 def load_port():
     """revive-port's parser, loaded with importlib: the installed copy, else the one in the checkout."""
     return _load_module("revive_port", (SYSTEM_PORT, REPO_PORT))
+
+
+_relay_module = None
+
+
+def load_relay():
+    """relay.py (the WebSocket and NIP-01 client), loaded on first use so key/release/verify do not need it."""
+    global _relay_module
+    if _relay_module is None:
+        _relay_module = _load_module("relay", (HERE / "relay.py", SYSTEM_RELAY))
+    return _relay_module
 
 
 # ---------------------------------------------------------------- keys
@@ -290,12 +307,16 @@ def verify_events(events, apk=None):
     return problems
 
 
-def cmd_verify(args):
+def load_events(path):
     try:
-        with open(args.file, encoding="utf-8") as f:
-            events = json.load(f)
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
     except (OSError, ValueError) as e:
-        raise MarketError("cannot read %s: %s" % (args.file, e))
+        raise MarketError("cannot read %s: %s" % (path, e))
+
+
+def cmd_verify(args):
+    events = load_events(args.file)
     problems = verify_events(events, args.apk)
     if problems:
         for p in problems:
@@ -307,7 +328,216 @@ def cmd_verify(args):
     return 0
 
 
+# ---------------------------------------------------------------- relays
+
+def relays_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base) / "revive-market" / "relays"
+
+
+def read_relay_file(path):
+    """The URLs in a relays file: one per line, '#' starts a comment, blank lines are skipped."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, ValueError) as e:
+        raise MarketError("cannot read %s: %s" % (path, e))
+    return [line.split("#", 1)[0].strip() for line in text.splitlines() if line.split("#", 1)[0].strip()]
+
+
+def relay_list(flags):
+    """The relays to contact, and only those: --relay flags, else the relays file, else the defaults."""
+    if flags:
+        urls, source = list(flags), "--relay"
+    elif relays_path().is_file():
+        urls, source = read_relay_file(relays_path()), str(relays_path())
+        if not urls:
+            raise MarketError("%s lists no relay (add one URL per line, or delete the file for the defaults)" % source)
+    else:
+        urls, source = list(DEFAULT_RELAYS), "built-in defaults"
+    module, checked = load_relay(), []
+    for url in urls:
+        url = url.strip()
+        try:
+            secure, host, _port, _path = module.parse_url(url)
+        except module.RelayError as e:
+            raise MarketError("%s: %s" % (source, e))
+        if not secure and host not in ("localhost", "127.0.0.1", "::1"):
+            sys.stderr.write("revive-market: warning: %s is not encrypted (ws://); wss:// is safer\n" % url)
+        if url not in checked:
+            checked.append(url)
+    return checked
+
+
+def connect_relays(urls, timeout):
+    """Open every relay in `urls`; the unreachable ones are reported and left out."""
+    module, sessions = load_relay(), []
+    for url in urls:
+        session = module.Relay(url, timeout=timeout)
+        try:
+            session.connect()
+        except module.RelayError as e:
+            sys.stderr.write("revive-market: %s: unreachable: %s\n" % (url, e))
+            continue
+        sessions.append(session)
+    return sessions
+
+
+def gather(sessions, filters):
+    """The valid events matching `filters` on all open relays, without duplicates (relay.py has already run
+    nostr.check_event on every one)."""
+    module, found = load_relay(), {}
+    for session in sessions:
+        before = session.dropped
+        try:
+            events = session.query(filters)
+        except module.RelayError as e:
+            sys.stderr.write("revive-market: %s: %s\n" % (session.url, e))
+            continue
+        if session.ended != "eose":
+            sys.stderr.write("revive-market: %s: answer incomplete (%s%s)\n" % (
+                session.url, session.ended, ": " + session.notice if session.notice else ""))
+        if session.dropped > before:
+            sys.stderr.write("revive-market: %s: dropped %d invalid event(s)\n" % (
+                session.url, session.dropped - before))
+        for event in events:
+            found.setdefault(event["id"], event)
+    return list(found.values())
+
+
+# ---------------------------------------------------------------- publish
+
+def cmd_publish(args):
+    events = load_events(args.file)
+    problems = verify_events(events)
+    if problems:
+        for p in problems:
+            sys.stderr.write("FAIL: %s\n" % p)
+        sys.stderr.write("revive-market: refusing to publish %s: it does not pass verify\n" % args.file)
+        return 1
+    module = load_relay()
+    complete = 0
+    for url in relay_list(args.relay):
+        session, statuses = module.Relay(url, timeout=args.timeout), []
+        try:
+            session.connect()
+            for event in events:
+                accepted, message = session.publish(event)
+                statuses.append("accepted" if accepted else "rejected: %s" % (message or "no reason given"))
+        except module.RelayError as e:
+            statuses += ["unreachable: %s" % e] * (len(events) - len(statuses))
+        finally:
+            session.close()
+        for event, status in zip(events, statuses):
+            print("%s  %-7s %s  %s" % (url, KIND_NAMES[event["kind"]], event["id"][:12], status))
+        if all(s == "accepted" for s in statuses):
+            complete += 1
+    return 0 if complete else 1
+
+
+# ---------------------------------------------------------------- fetch
+
+def parse_author(text):
+    """An npub1... or 64 hex characters -> lowercase hex pubkey."""
+    text = text.strip()
+    if text.startswith("npub1"):
+        try:
+            return nostr.npub_decode(text).hex()
+        except ValueError:
+            raise MarketError("%s is not a valid npub" % text)
+    if len(text) == 64 and all(c in "0123456789abcdefABCDEF" for c in text):
+        return text.lower()
+    raise MarketError("--author must be an npub1... or 64 hex characters")
+
+
+def newest(events):
+    """The newest event (NIP-01: on a tie the lowest id wins)."""
+    return min(events, key=lambda e: (-e["created_at"], e["id"]))
+
+
+def cmd_fetch(args):
+    app_id = args.app_id
+    author = parse_author(args.author) if args.author else None
+    sessions = connect_relays(relay_list(args.relay), args.timeout)
+    if not sessions:
+        raise MarketError("no relay could be reached")
+    try:
+        want_app = {"kinds": [KIND_APP], "#d": [app_id], "limit": 50}
+        want_release = {"kinds": [KIND_RELEASE], "#i": [app_id], "limit": 200}
+        if author:
+            want_app["authors"] = want_release["authors"] = [author]
+        apps, releases = {}, {}
+        for event in gather(sessions, [want_app, want_release]):
+            if author and event["pubkey"] != author:
+                continue
+            if event["kind"] == KIND_APP and tag_values(event, "d")[:1] == [app_id]:
+                apps.setdefault(event["pubkey"], []).append(event)
+            elif event["kind"] == KIND_RELEASE and tag_values(event, "i")[:1] == [app_id]:
+                releases.setdefault(event["pubkey"], []).append(event)
+        authors = sorted(set(apps) | set(releases))
+        rows = []
+        for pub in authors:
+            name = tag_values(newest(apps[pub]), "name")[:1] if pub in apps else []
+            version = tag_values(newest(releases[pub]), "version")[:1] if pub in releases else []
+            rows.append("  %s  %s  %s" % (nostr.npub_encode(bytes.fromhex(pub)), name[0] if name else "(no app event)",
+                                          version[0] if version else "(no release)"))
+        if not authors:
+            raise MarketError("no relay has %s%s (asked %d relay(s))" % (
+                app_id, " by that author" if author else "", len(sessions)))
+        if author is None and len(authors) > 1:
+            print("%d authors published %s (npub, app name, newest version):" % (len(authors), app_id))
+            print("\n".join(rows))
+            raise MarketError("pick the author you trust with --author NPUB: trust is your choice, revive-market "
+                              "does not pick one for you")
+        if author is None:
+            sys.stderr.write("revive-market: one author published %s:\n%s\n" % (app_id, rows[0]))
+        pub = authors[0]
+        if pub not in apps or pub not in releases:
+            raise MarketError("%s published no %s for %s" % (
+                nostr.npub_encode(bytes.fromhex(pub)), "release" if pub in apps else "app event", app_id))
+        app, release = newest(apps[pub]), newest(releases[pub])
+        asset_ids = [v for v in tag_values(release, "e") if len(v) == 64 and all(c in "0123456789abcdef" for c in v)]
+        if not asset_ids:
+            raise MarketError("the release %s names no asset (no e tag)" % tag_values(release, "d")[:1])
+        wanted = {"kinds": [KIND_ASSET], "ids": asset_ids[:20], "authors": [pub], "limit": len(asset_ids[:20])}
+        assets = [e for e in gather(sessions, [wanted])
+                  if e["kind"] == KIND_ASSET and e["id"] in asset_ids and e["pubkey"] == pub]
+        if len(assets) > 1:  # a release for several platforms: keep the one revive runs
+            assets = [e for e in assets if PLATFORM in tag_values(e, "f")]
+        if len(assets) != 1:
+            raise MarketError("expected one asset for the release, found %d on these relays" % len(assets))
+    finally:
+        for session in sessions:
+            session.close()
+    out = [assets[0], release, app]  # the order `release` writes: asset, release, app
+    problems = verify_events(out)
+    if problems:
+        for p in problems:
+            sys.stderr.write("FAIL: %s\n" % p)
+        sys.stderr.write("revive-market: refusing to write what the relays sent: it does not pass verify\n")
+        return 1
+    text = json.dumps(out, ensure_ascii=False, indent=2) + "\n"
+    if args.output:
+        with open(args.output, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        sys.stderr.write("wrote %d events to %s\n" % (len(out), args.output))
+    else:
+        sys.stdout.write(text)
+    sys.stderr.write("%s signed by %s (not verified against any APK yet: use verify --apk)\n" % (
+        tag_values(release, "d")[0], nostr.npub_encode(bytes.fromhex(pub))))
+    return 0
+
+
 # ---------------------------------------------------------------- command line
+
+def positive_float(text):
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value <= 3600:  # also refuses inf and nan; a huge value overflows socket.settimeout
+        raise argparse.ArgumentTypeError("%r is not a number of seconds between 0 and 3600" % text)
+    return value
+
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="revive-market", description=__doc__.split("\n")[0])
@@ -333,6 +563,18 @@ def build_parser():
     ver.add_argument("file")
     ver.add_argument("--apk", help="also check sha256 and size against this APK")
     ver.set_defaults(func=cmd_verify)
+    pub = sub.add_parser("publish", help="verify a release file, then send its events to relays")
+    pub.add_argument("file")
+    pub.add_argument("--relay", action="append", metavar="URL", help="a relay (repeatable); replaces the relay list")
+    pub.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
+    pub.set_defaults(func=cmd_publish)
+    fet = sub.add_parser("fetch", help="get an app's release events from relays; the output passes verify")
+    fet.add_argument("app_id", metavar="APP_ID")
+    fet.add_argument("--relay", action="append", metavar="URL", help="a relay (repeatable); replaces the relay list")
+    fet.add_argument("--author", metavar="NPUB_OR_HEX", help="only this author's release")
+    fet.add_argument("-o", "--output", help="write the JSON here instead of stdout")
+    fet.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
+    fet.set_defaults(func=cmd_fetch)
     return parser
 
 
