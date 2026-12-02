@@ -73,7 +73,7 @@ esac
 DOTNET_RUNTIME_URL=https://builds.dotnet.microsoft.com/dotnet/Runtime/11.0.0/dotnet-runtime-11.0.0-linux-arm64.tar.gz
 DOTNET_RUNTIME_SHA512=b624e647c72e8f62a0d186aa96aad1b113732e8c39f010be6f95ec026feb2633187e33f24c3af5168daaa1d9b4bb0bb9c396f6d172d18660b9673bb507fa9f45
 # Each APPS bundle is exactly these packages; core packages stay in the --include list.
-APP_PKGS=""; FIREFOX_STEP=""; ANDROID_HOOK=(); DOTNET_HOOK=()
+APP_PKGS=""; FIREFOX_STEP=""; ANDROID_HOOK=(); DOTNET_HOOK=(); BUILD_CAMERA=0
 for a in $APPS; do
   case $a in
     firefox)
@@ -87,7 +87,9 @@ for a in $APPS; do
     editor) APP_PKGS+=,gnome-text-editor ;;
     viewer) APP_PKGS+=,loupe ;;
     files) APP_PKGS+=,portfolio-filemanager ;;
-    camera) APP_PKGS+=,snapshot,pipewire-libcamera,gstreamer1.0-libcamera ;;
+    # revive-camera (camera/, built below): PipeWire's camera through GStreamer into qml6glsink; jpegenc is in -good,
+    # glupload in -gl. xdg-utils for the thumbnail (xdg-open -> Image Viewer). pipewire-libcamera is the camera node.
+    camera) APP_PKGS+=,gstreamer1.0-qt6,gstreamer1.0-pipewire,gstreamer1.0-plugins-base,gstreamer1.0-plugins-good,gstreamer1.0-gl,xdg-utils,pipewire-libcamera,gstreamer1.0-libcamera; BUILD_CAMERA=1 ;;
     android)
       # Android Translation Layer, built on the host by tools/atl (see the host block above).
       [ -f "$SRC/out/atl/atl-stage.tar.gz" ] && [ -s "$SRC/out/atl/runtime-packages.txt" ] \
@@ -239,6 +241,15 @@ chroot "$B" sh -ec 'cmake -S /src -B /src/build -DCMAKE_BUILD_TYPE=Release >/dev
   cmake --build /src/build -j"$(nproc)"
   ctest --test-dir /src/build --output-on-failure
   DESTDIR=/out cmake --install /src/build --prefix /usr'
+# revive-camera (camera/) is built in the same chroot, with GStreamer's headers; its test runs here too.
+if [ "$BUILD_CAMERA" = 1 ]; then
+  chroot "$B" sh -ec 'apt-get -qy install pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev >/dev/null'
+  rm -rf "$B/camera-src" "$B/camera-out"; cp -r "$SRC/camera" "$B/camera-src"
+  chroot "$B" sh -ec 'cmake -S /camera-src -B /camera-src/build -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build /camera-src/build -j"$(nproc)"
+    ctest --test-dir /camera-src/build --output-on-failure
+    DESTDIR=/camera-out cmake --install /camera-src/build --prefix /usr'
+fi
 # diag-router answers the modem's DIAG channel; without it the modem dies every ~18 s (see device.conf).
 if [ -n "${DIAG_ROUTER_REF:-}" ]; then
   DG=/work/diag
@@ -261,6 +272,18 @@ umount "$B/proc"; trap - EXIT
 cp -a "$B/out/." "$R/"
 [ -z "${DIAG_ROUTER_REF:-}" ] || install -D -m 755 "$B/diag-src/diag-router" "$R/usr/bin/diag-router"
 [ -z "${Q6VOICED_REF:-}" ] || install -D -m 755 "$B/q6voiced-src/q6voiced" "$R/usr/bin/q6voiced"
+if [ "$BUILD_CAMERA" = 1 ]; then
+  # CMake skips camera/ without GStreamer or Qt Quick: a camera bundle without the app must stop the build.
+  [ -x "$B/camera-out/usr/bin/revive-camera" ] \
+    || { echo "revive-camera was not built (GStreamer or Qt Quick missing in the build chroot?)" >&2; exit 1; }
+  cp -a "$B/camera-out/." "$R/"
+  # The desktop entry and the icon, like the Market's; tr -d '\r' so a CRLF checkout on a Windows host cannot break them.
+  install -d "$R/usr/share/applications" "$R/usr/share/icons/hicolor/scalable/apps"
+  tr -d '\r' < "$SRC/camera/revive-camera.desktop" > "$R/usr/share/applications/revive-camera.desktop"
+  tr -d '\r' < "$SRC/camera/icons/revive-camera.svg" > "$R/usr/share/icons/hicolor/scalable/apps/revive-camera.svg"
+  chmod 0644 "$R/usr/share/applications/revive-camera.desktop" "$R/usr/share/icons/hicolor/scalable/apps/revive-camera.svg"
+  [ ! -x "$R/usr/bin/gtk-update-icon-cache" ] || chroot "$R" gtk-update-icon-cache -f -q /usr/share/icons/hicolor
+fi
 
 echo "== initramfs"
 # Mounts the rootfs by filesystem label, ignoring the root= the Android bootloader appends.

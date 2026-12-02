@@ -159,7 +159,7 @@ App bundles and their packages:
 | `editor` | `gnome-text-editor` |
 | `viewer` | `loupe` |
 | `files` | `portfolio-filemanager` |
-| `camera` | `snapshot`, `pipewire-libcamera`, `gstreamer1.0-libcamera`: the dock's camera button; libcamera's software ISP, no tuning file for IMX486/IMX376 yet, so colours and exposure are basic |
+| `camera` | `gstreamer1.0-qt6`, `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` (`jpegenc`), `gstreamer1.0-gl`, `xdg-utils`, `pipewire-libcamera`, `gstreamer1.0-libcamera`, and revive's own camera app `revive-camera` (`camera/`, built from source; the dock's camera button): upright 4:3 viewfinder (1152x864, 29.9 fps measured on the Mi A2; turned by the camera's `api.libcamera.rotation`, rotation and the 4:3 mode checked on the phone) from PipeWire's camera node, camera switch, shutter saving `~/Pictures/IMG_*.jpg`, thumbnail opens the Image Viewer. It replaces GNOME Snapshot, whose GTK viewfinder is drawn twice and stutters on the Adreno 512. libcamera's software ISP, no tuning file for IMX486/IMX376 yet, so colours and exposure are basic |
 | `android` | The Android Translation Layer (runs Android APKs), built from source, plus the Debian libraries it needs. Not in the default `APPS`. |
 | `dotnet` | The pinned shared .NET 11.0.0 runtime (linux-arm64) in `/usr/lib/dotnet`, plus `libssl3t64`, `zlib1g`, `libstdc++6`. Not in the default `APPS`. |
 | `tor` | The Debian `tor` package; its service listens on `127.0.0.1:9050`, where `revive-market --tor` connects ([docs/MARKET.md](docs/MARKET.md)). Not in the default `APPS`. |
@@ -340,6 +340,7 @@ tools/atl/               builds the Android Translation Layer for the `android` 
 tools/revive-port/       revive-port: reports what an APK needs that ATL lacks (docs/ANDROID-APPS.md)
 tools/market/            revive-market: the decentralized app market on Nostr (docs/MARKET.md)
 market/                  the Market app (Qt Quick), a touch front end for revive-market
+camera/                  revive-camera (Qt Quick + GStreamer): PipeWire's camera into a qml6glsink item; skipped where GStreamer is missing
 flash.sh                 updates a running phone over USB (reboot to fastboot, flash, boot)
 tools/release.sh         packages out/<device> and publishes it as a GitHub release (xz rootfs, SHA256SUMS, notes)
 .github/workflows/ci.yml runs the Python tests, and builds and tests shell/ and market/, on pushes and pull requests to main

@@ -17,7 +17,7 @@ Rectangle {
         { label: qsTr("Phone"), icon: "phone", ids: ["org.gnome.Calls"] },
         { label: qsTr("Messages"), icon: "messages", ids: ["sm.puri.Chatty", "org.gnome.Chatty"] },
         { label: qsTr("Contacts"), icon: "contacts", ids: ["org.gnome.Contacts"] },
-        { label: qsTr("Camera"), icon: "camera", ids: ["org.gnome.Snapshot", "org.postmarketos.Megapixels", "megapixels"] }
+        { label: qsTr("Camera"), icon: "camera", ids: ["revive-camera", "org.revive.Camera", "org.gnome.Snapshot", "org.postmarketos.Megapixels", "megapixels"] }
     ]
 
     Component.onCompleted: revision++

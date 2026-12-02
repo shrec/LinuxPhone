@@ -51,13 +51,14 @@ Updated as features land; the order of "Next" is the order we work in.
 
 ## Camera and sensors
 
-- ✅ Camera: kernel patch 0006 (from [sdm660-mainline#267](https://github.com/sdm660-mainline/linux/pull/267)) detects all three sensors and both focus motors; libcamera's simple pipeline finds them and captures 1280x960 at 30 fps, and Snapshot (the dock's camera button, `camera` bundle) shows a live viewfinder of the back camera. Caveat: no tuning file for IMX486/IMX376 yet, so colours and exposure are basic; the front camera and photo quality are not tuned.
+- ✅ Camera: kernel patch 0006 (from [sdm660-mainline#267](https://github.com/sdm660-mainline/linux/pull/267)) detects all three sensors and both focus motors; libcamera's simple pipeline finds them and delivers a steady 30 fps (measured 2026-12-02: median/p90/max frame interval 33/33/33 ms), and PipeWire's camera node does 28-30 fps into a plain GStreamer pipeline. Caveat: no tuning file for IMX486/IMX376 yet, so colours and exposure are basic; the front camera and photo quality are not tuned.
+- 🟡 Camera app: GNOME Snapshot stuttered (6-25 fps, 1 s freezes: GTK draws its viewfinder twice, which the Adreno 512 cannot keep up with), so revive has its own, `revive-camera` (`camera/`, `camera` bundle, the dock's camera button): PipeWire camera node through GStreamer into a `qml6glsink` Qt Quick item (`GstGLQt6VideoItem`) at 1152x864 (4:3; PipeWire's camera node does not offer 1280x960 and offers 1024x768, 1152x864, 1400x1050, 1600x1200, 2048x1536; 1600x1200 once left the CSI link busy until WirePlumber restarted, so do not go higher), turned upright by the camera's `api.libcamera.rotation` (the Mi A2's cameras say 270; the viewfinder item is rotated on the GPU, the still by `videoflip` per photo), back/front switch, error text with Retry (a "no more input formats" error falls back to plain `video/x-raw`), shutter saving `~/Pictures/IMG_*.jpg` (viewfinder-sized; a JPEG that arrives after the 4 s still timeout is ignored), thumbnail opens the Image Viewer. Built and measured on the Mi A2: 29.9 fps (median 33 ms, p90 35 ms) against Snapshot's 6-25. The rotation (upright, compared with GNOME Snapshot on the same scene) and the 4:3 mode were checked on the phone, the shutter saved an upright 864x1152 JPEG.
 - ✅ Accelerometer (auto-rotation), ambient light (patch 0003).
 - ⬜ Fingerprint, NFC.
 
 ## Apps
 
-- ✅ Any Debian app. Preinstalled: Firefox, Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, Camera (Snapshot), foot.
+- ✅ Any Debian app. Preinstalled: Firefox, Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, Camera (revive-camera), foot.
 - ✅ Android apps run natively through the Android Translation Layer, no container and no Google services ([ANDROID-APPS.md](ANDROID-APPS.md)):
   - ✅ every app in its own bubblewrap sandbox; permission groups network, camera, audio, files;
   - ✅ the app shows up in the launcher with its own name and icon;
@@ -92,7 +93,7 @@ See [MARKET.md](MARKET.md).
 ## Next
 
 1. Call audio: test in a real call (needs a SIM in the phone).
-2. Camera: a libcamera pipeline and a camera app.
+2. Camera: still capture at full resolution and tuning files for IMX486/IMX376.
 3. Mobile data.
 4. Battery: measure idle drain and suspend.
 5. Market: separate sound and microphone permissions.

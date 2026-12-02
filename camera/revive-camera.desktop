@@ -1,0 +1,15 @@
+[Desktop Entry]
+# revive's own camera: PipeWire's camera through GStreamer into a Qt Quick item (camera/).
+# The session sets FD_MESA_DEBUG=noblit for the Adreno 5xx (etc/environment.d/90-adreno5xx.conf); with it every
+# viewfinder frame upload is slow, measured 2026-12-02 on the Mi A2 (Snapshot: 38% CPU, starved the camera;
+# without noblit 8%). So this entry starts the app without it. Not DBusActivatable, so that nothing starts it
+# with the session environment instead of this Exec line.
+Name=Camera
+Comment=Take pictures
+Type=Application
+Exec=env -u FD_MESA_DEBUG revive-camera
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=picture;photos;camera;webcam;
+Icon=revive-camera
+StartupNotify=true
