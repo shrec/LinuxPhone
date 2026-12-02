@@ -20,6 +20,7 @@ Everything is Python 3 standard library only and runs on the phone and on a PC:
 | `tools/market/test_search.py` | `search` and every `--json` output, using that fake relay: `python tools/market/test_search.py` (Linux and Windows, no network) |
 | `tools/market/test_install.py` | `install` against that fake relay, a local http server and a `revive-android` stub; build.sh's install commands: `python tools/market/test_install.py` (no network) |
 | `tools/market/bip340-test-vectors.csv` | the official BIP-340 vectors (bitcoin/bips, `bip-0340/test-vectors.csv`) |
+| `market/` | the phone UI, `revive-market-app` (Qt 6 Quick) over this command line, and its test: see "Market app" |
 
 ## Commands
 
@@ -304,8 +305,8 @@ when the user, or someone the user trusts, vouches for it by following it. The c
 often "none" for an app nobody you trust has reviewed, and it is only as good as the keys you chose. The
 breakdown shows how many reviews were left out so that the user can see that, instead of a number that hides it.
 
-Not built: the market UI, Tor (relays learn your IP address and the app you ask about), Lightning. See "Not built
-yet" below.
+Not built: Tor (relays learn your IP address and the app you ask about), Lightning. The phone UI is the "Market
+app" below. See "Not built yet" below.
 
 ## Search
 
@@ -438,6 +439,46 @@ always a root and is not in `keys`, or `null` when you have no key yet.
 
 Only the public key: **the secret key is never part of any output**, `--json` or not.
 
+## Market app
+
+`market/` is the phone UI of the market: a Qt 6 Quick app, `revive-market-app` (launcher entry "Market",
+`tools/market/revive-market.desktop`), installed with the `android` bundle because the market only works
+together with `revive-android`. It is a front end over the command line and nothing else: the C++ class
+`MarketBackend` runs `revive-market ... --json` and `revive-android permissions` with `QProcess` and parses what
+they print, so there is no network or Nostr code in the app and the logic stays in `tools/market`.
+
+What it shows:
+
+- **Search**: a search field and the list `revive-market search --json` returns; authors that are one of your
+  roots are marked "trusted author".
+- **App page**: name, the author's `npub` (shortened), version and size (`fetch --json`), and the personal trust
+  score from `reviews --json` with its breakdown (trusted, second-degree, and how many reviews from everyone
+  else were left out) and the reviews of the people you trust. Without a score it says "no score yet: nobody you
+  trust has reviewed it". It never shows a global average (see "Why there is no global rating").
+- **Install**: the Install button runs `revive-market install APP --author HEX` with no grants and shows the
+  command's output line by line while it runs; the page says that the app runs in a sandbox.
+- **Permissions**: **granted after the install**, not before. When the install has succeeded the app asks
+  `revive-android permissions PACKAGE` and shows one switch per requested group (network, camera, sound and
+  microphone, files); each switch runs `revive-android permissions PACKAGE grant|revoke GROUP`. Location and
+  contacts are not available in the sandbox and are only reported.
+
+The install state (running, finished, its log, the permission lists) belongs to one app: the backend keeps the
+app id and package (`installAppId`, `installPackage`) of the install and the app page shows the log and the
+switches only when they are its own, so another app's install never appears on a page and never asks about the
+wrong package. When an app page opens, the backend runs `revive-android permissions APP`: exit code 0 means the
+app is installed (its package is its app id), and its permission switches show at once.
+
+A failed command (non-zero exit, a program that is missing) or an answer that is not the documented JSON shows
+as a readable error on the page, never as a crash. The backend's commands are properties (`command`,
+`androidCommand`); their defaults are `revive-market` and `revive-android`, and the environment variables
+`REVIVE_MARKET_COMMAND` and `REVIVE_ANDROID_COMMAND` replace them (a command line, arguments separated by
+spaces, `"double quotes"` keep a space inside one). That is how the tests point the app at
+`market/tests/fake-tool.py` (canned output in the shapes above): `tst_marketbackend` tests the backend and
+`tst_marketqml` loads the real QML module offscreen (it fails on a QML type that is not registered, an unresolved
+singleton or a binding error). `ctest` runs both on Linux and on Windows (MinGW), where a Python 3 is needed.
+Parsing `revive-android`'s `Requests:` and `Granted:` lines is the one place that reads text instead of JSON, in
+one function (`MarketBackend::parsePermissions`).
+
 ## Zapstore compatibility
 
 The kinds (3063, 30063, 32267), the required tags and the `<i>@<version>` release `d` follow Zapstore's relay
@@ -462,8 +503,8 @@ the APK's own signing certificate: trust rests on the Nostr key and the file has
 
 ## Not built yet
 
-- The market UI in the shell (browse, read and write reviews) and update checks; the command line has `search`,
-  `install` and the `--json` output the UI will read.
+- Writing reviews and update checks in the Market app (it browses, shows the personal score, installs and sets
+  permissions, see "Market app"); the command line has `review`, `search`, `install` and the `--json` output.
 - A global index of apps: Nostr has none (see "Search"); no local cache of what the relays returned.
 - Tor (or any proxy) for relay connections: relays see your IP address today.
 - Lightning payments to developers.

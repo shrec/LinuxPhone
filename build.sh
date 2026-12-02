@@ -103,6 +103,9 @@ for a in $APPS; do
              tr -d "\r" < "$SRC/tools/market/$f" > "$1/usr/lib/revive/market/$f" || exit 1; done \
         && chmod 0644 "$1/usr/lib/revive/market/revive_market.py" "$1/usr/lib/revive/market/nostr.py" "$1/usr/lib/revive/market/relay.py" "$1/usr/lib/revive/market/wot.py" \
         && chmod 0755 "$1/usr/lib/revive/market/revive-market" \
+        && mkdir -p "$1/usr/share/applications" \
+        && tr -d "\r" < "$SRC/tools/market/revive-market.desktop" > "$1/usr/share/applications/revive-market.desktop" \
+        && chmod 0644 "$1/usr/share/applications/revive-market.desktop" \
         && ln -sfn ../lib/revive/market/revive-market "$1/usr/bin/revive-market"'
       # tr -d '\r': a CRLF checkout on a Windows host must not break the #! line
       ANDROID_HOOK=(--customize-hook="tar -C \"\$1\" --no-same-owner --no-overwrite-dir -xzf \"$SRC/out/atl/atl-stage.tar.gz\" \

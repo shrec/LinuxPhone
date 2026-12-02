@@ -3,3 +3,4 @@ project(revive LANGUAGES CXX)
 
 enable_testing()
 add_subdirectory(shell)
+add_subdirectory(market)
