@@ -27,16 +27,21 @@ computers, small servers or embedded devices. The design is a light, universal A
 phones first, then tablets, single-board computers and industrial devices
 ([docs/VISION.md](docs/VISION.md)).
 
+Android apps run too, natively and sandboxed, without Google. They come from a **decentralized app
+market** with no central server: apps are signed Nostr events, and ratings come from the people you
+trust ([docs/MARKET.md](docs/MARKET.md)).
+
 <p align="center">
-  <img src="docs/screenshots/2026-11-29-home.png" width="180" alt="revive home screen: clock, apps, dock, status bar with CPU, RAM, Wi-Fi and battery">
-  <img src="docs/screenshots/2026-11-29-quick-settings.png" width="180" alt="revive quick settings: Wi-Fi, brightness, theme, language, restart and power off">
-  <img src="docs/screenshots/2026-11-29-terminal-keyboard.png" width="180" alt="foot terminal with the on-screen keyboard">
-  <img src="docs/screenshots/2026-11-29-contacts.png" width="180" alt="GNOME Contacts running on revive">
+  <img src="docs/screenshots/2026-12-02-home-android-apps.png" width="180" alt="revive home screen with Android apps (Zapstore, RecyclerView Sample) and the Market app next to Debian apps">
+  <img src="docs/screenshots/2026-12-02-market-search.png" width="180" alt="the revive Market app searching Nostr relays for apps">
+  <img src="docs/screenshots/2026-12-02-market-app.png" width="180" alt="an app page in the Market: version, size, web-of-trust score and Install">
+  <img src="docs/screenshots/2026-12-01-android-atl-gravity-defied.png" width="180" alt="Gravity Defied, an Android game, running natively through the Android Translation Layer">
 </p>
 <p align="center">
+  <img src="docs/screenshots/2026-11-29-quick-settings.png" width="180" alt="revive quick settings: Wi-Fi, brightness, theme, language, restart and power off">
+  <img src="docs/screenshots/2026-12-01-notifications-banner.png" width="180" alt="a notification banner on revive">
+  <img src="docs/screenshots/2026-11-29-terminal-keyboard.png" width="180" alt="foot terminal with the on-screen keyboard">
   <img src="docs/screenshots/2026-11-29-home-light-ka.png" width="180" alt="revive light theme, home screen in Georgian">
-  <img src="docs/screenshots/2026-11-29-quick-settings-light-ka.png" width="180" alt="revive light theme, quick settings in Georgian">
-  <img src="docs/screenshots/2026-11-29-volume-bar.png" width="180" alt="volume bar shown by the hardware volume keys">
 </p>
 
 More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
@@ -47,11 +52,13 @@ More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
 |---|---|
 | Boot | mainline Linux 7.2 ([sdm660-mainline](https://github.com/sdm660-mainline/linux)), Debian forky arm64, systemd |
 | Display and touch | panel, touchscreen, GPU (Adreno 512, Mesa freedreno), brightness |
-| Shell | phoc (wlroots) + revive-shell (Qt 6 / QML): home screen, launcher, dock, status bar with CPU/RAM/battery, pull-down quick settings, swipe-up home gesture, auto-rotation |
+| Shell | phoc (wlroots) + revive-shell (Qt 6 / QML): home screen, launcher, dock, status bar with CPU/RAM/battery, pull-down quick settings, notifications, swipe-up home gesture, auto-rotation |
 | Input | on-screen keyboard (phosh-osk-stevia), power key screen on/off, volume keys |
 | Network | Wi-Fi (iwd) with scan and connect in the shade, USB network + SSH to a PC |
 | Audio | speaker (TAS2557, clean at full volume since patch 0007), earpiece/headphone paths, microphones, PipeWire (16-bit PCM: the ADSP mishandles 24-bit) |
 | Apps | any Debian app; Firefox (mobile layout), GNOME Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, foot preinstalled |
+| Android apps | optional (`APPS=... android`): APKs run natively through the [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer), no container and no Google services. `revive-android` installs each app into a bubblewrap sandbox that only gets the permissions you grant (network, camera, audio, files), and the app shows up in the launcher with its own name and icon. Simple apps and games run; many bigger ones do not yet ([docs/ANDROID-APPS.md](docs/ANDROID-APPS.md)) |
+| App Market | decentralized, no server and no accounts: apps are signed Nostr events (Zapstore's NIP-82 format, so Zapstore's catalog is readable) on independent relays. The Market app and the `revive-market` CLI search, show a web-of-trust rating from the reviewers you trust, download the APK, check its hash and signing certificate, and install it into the sandbox; Tor is optional ([docs/MARKET.md](docs/MARKET.md)) |
 | Themes and languages | JSON theme files (dark, light) and Qt translations (English, Georgian), switched live |
 | Modem | SIM (dual-SIM, first card used), registers on LTE; outgoing and incoming calls connect, but call audio is missing (needs q6voice); mobile data not working yet (IPA v2.6L data path) |
 | Updates | `./flash.sh` reboots the phone to fastboot over SSH and reflashes it, no button presses |
@@ -255,8 +262,11 @@ keys on first boot.
 ```
 build.sh                 builds kernel, rootfs, initramfs and images for one device
 Dockerfile               the build environment
-tools/atl/               builds the Android Translation Layer for the `android` APPS bundle (docs/ANDROID-APPS.md)
+tools/atl/               builds the Android Translation Layer for the `android` APPS bundle (docs/ANDROID-APPS.md);
+                         revive-android installs and runs APKs in a bubblewrap sandbox
 tools/revive-port/       revive-port: reports what an APK needs that ATL lacks (docs/ANDROID-APPS.md)
+tools/market/            revive-market: the decentralized app market on Nostr (docs/MARKET.md)
+market/                  the Market app (Qt Quick), a touch front end for revive-market
 flash.sh                 updates a running phone over USB (reboot to fastboot, flash, boot)
 shell/                   revive-shell (Qt 6 / QML layer-shell client on phoc); ./shell/dev-deploy.sh builds it on a phone
 shell/system/            Revive.System, the device API (battery, display, power, keys, audio, ...)
