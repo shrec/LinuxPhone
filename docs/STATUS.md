@@ -27,19 +27,23 @@ Updated as features land; the order of "Next" is the order we work in.
 
 ## Shell (Qt 6 / QML on phoc)
 
-- ✅ Home screen, launcher, dock, swipe up to go home.
-- ✅ Status bar with CPU, RAM, Wi-Fi, mobile signal and battery.
-- ✅ Quick settings, notifications (banner and list), volume bar, system dashboard.
+- ✅ Home screen with pages (swipe sideways, page dots), dock, swipe up to go home.
+- ✅ A starting screen with the app's icon while an app opens; it blocks other taps, and the launcher refuses the same app twice within 5 s, so a second tap no longer opens a second app. Tiles launch only on a release inside the tile, not during multi-touch.
+- ✅ Desktop-only entries (GNOME Settings, IBus, Input Method, Parental Controls, Help, nm-connection-editor, a second file manager) are hidden from the home screen.
+- ✅ Status bar with CPU, RAM, Wi-Fi, Bluetooth, mobile signal and battery.
+- ✅ Pull-down quick settings: notifications, Wi-Fi and Bluetooth tiles, brightness and volume, rotation lock, restart, power off, and a gear that opens Settings.
+- ✅ Settings panel, Android style: Wi-Fi, Bluetooth, Display, Sound, Lock screen, Language, System (the system dashboard). Not reachable from the lock screen; the keyboard comes up only where text is typed.
+- ✅ Notifications (banner and list), volume bar, system dashboard.
 - ✅ Themes (dark, light) and languages (English, Georgian), switched live.
 - ✅ One device API, [Revive.System](SYSTEM-API.md): a new phone is mostly a device profile.
-- ✅ Lock screen PIN (optional): salted PBKDF2-SHA256, lockout that doubles after 5 wrong tries, set and changed in the quick settings.
+- ✅ Lock screen PIN (optional): salted PBKDF2-SHA256, lockout that doubles after 5 wrong tries, set and changed in Settings > Lock screen.
 
 ## Network and audio
 
-- ✅ Wi-Fi (iwd): scan and connect from the quick settings.
+- ✅ Wi-Fi (iwd): scan, connect with a passphrase, forget, in Settings > Wi-Fi.
 - ✅ USB network and SSH to a PC.
 - ✅ Speaker, earpiece and headphone paths, microphones, PipeWire.
-- 🟡 Bluetooth: the controller is detected; no on/off tile or pairing yet.
+- ✅ Bluetooth (BlueZ, Revive.System `Bluetooth`): on/off, scan, pairing with a yes/no confirmation (the shell's pairing agent), connect, disconnect, forget, in Settings > Bluetooth. Scanning found the nearby devices on the Mi A2; pairing with a real headset is not tested yet.
 
 ## Modem
 
@@ -47,12 +51,12 @@ Updated as features land; the order of "Next" is the order we work in.
 - 🟡 Calls connect both ways. Call audio (q6voice, kernel patch 0005, `q6voiced`) loads on the phone; not yet tested in a real call.
 - ⬜ Mobile data (IPA v2.6L data path).
 - ❓ SMS (Chats is installed).
-- ⬜ GPS.
+- 🟡 GPS: the modem's GNSS engine runs (ModemManager location gps-nmea and gps-raw; NMEA sentences arrive, geoclue's modem source is on). Indoors there is no fix; a fix outdoors is not tested yet.
 
 ## Camera and sensors
 
 - ✅ Camera: kernel patch 0006 (from [sdm660-mainline#267](https://github.com/sdm660-mainline/linux/pull/267)) detects all three sensors and both focus motors; libcamera's simple pipeline finds them and delivers a steady 30 fps (measured 2026-12-02: median/p90/max frame interval 33/33/33 ms), and PipeWire's camera node does 28-30 fps into a plain GStreamer pipeline. Caveat: no tuning file for IMX486/IMX376 yet, so colours and exposure are basic; the front camera and photo quality are not tuned.
-- 🟡 Camera app: GNOME Snapshot stuttered (6-25 fps, 1 s freezes: GTK draws its viewfinder twice, which the Adreno 512 cannot keep up with), so revive has its own, `revive-camera` (`camera/`, `camera` bundle, the dock's camera button): PipeWire camera node through GStreamer into a `qml6glsink` Qt Quick item (`GstGLQt6VideoItem`) at 1152x864 (4:3; PipeWire's camera node does not offer 1280x960 and offers 1024x768, 1152x864, 1400x1050, 1600x1200, 2048x1536; 1600x1200 once left the CSI link busy until WirePlumber restarted, so do not go higher), turned upright by the camera's `api.libcamera.rotation` (the Mi A2's cameras say 270; the viewfinder item is rotated on the GPU, the still by `videoflip` per photo), back/front switch, error text with Retry (a "no more input formats" error falls back to plain `video/x-raw`), shutter saving `~/Pictures/IMG_*.jpg` (viewfinder-sized; a JPEG that arrives after the 4 s still timeout is ignored), thumbnail opens the Image Viewer. Built and measured on the Mi A2: 29.9 fps (median 33 ms, p90 35 ms) against Snapshot's 6-25. The rotation (upright, compared with GNOME Snapshot on the same scene) and the 4:3 mode were checked on the phone, the shutter saved an upright 864x1152 JPEG.
+- ✅ Camera app: GNOME Snapshot stuttered (6-25 fps, 1 s freezes: GTK draws its viewfinder twice, which the Adreno 512 cannot keep up with), so revive has its own, `revive-camera` (`camera/`, `camera` bundle, the dock's camera button): PipeWire camera node through GStreamer into a `qml6glsink` Qt Quick item (`GstGLQt6VideoItem`) at 1152x864 (4:3; PipeWire's camera node does not offer 1280x960 and offers 1024x768, 1152x864, 1400x1050, 1600x1200, 2048x1536; 1600x1200 once left the CSI link busy until WirePlumber restarted, so do not go higher), turned upright by the camera's `api.libcamera.rotation` (the Mi A2's cameras say 270; the viewfinder item is rotated on the GPU, the still by `videoflip` per photo), back/front switch, error text with Retry (a "no more input formats" error falls back to plain `video/x-raw`), shutter saving `~/Pictures/IMG_*.jpg` (viewfinder-sized; a JPEG that arrives after the 4 s still timeout is ignored), thumbnail opens the Image Viewer. Built and measured on the Mi A2: 29.9 fps (median 33 ms, p90 35 ms) against Snapshot's 6-25. The rotation (upright, compared with GNOME Snapshot on the same scene) and the 4:3 mode were checked on the phone, the shutter saved an upright 864x1152 JPEG. Known issue: a camera client that is killed mid-stream leaves the CSI link busy (`Failed to setup link ... Device or resource busy` in WirePlumber) until WirePlumber restarts; closing the app normally does not.
 - ✅ Accelerometer (auto-rotation), ambient light (patch 0003).
 - ⬜ Fingerprint, NFC.
 
@@ -82,7 +86,7 @@ See [MARKET.md](MARKET.md).
 - ✅ Search beyond the newest 100 apps (NIP-50 on relays that support it); apps whose author published no release are hidden (`--all` shows them).
 - ✅ Updates for installed apps (`updates`, `upgrade`): only from the same author and with the same APK signing certificate, permissions kept.
 - ✅ Writing reviews and managing the trust list from the Market app.
-- ⬜ Separate sound and microphone permissions.
+- ✅ Separate sound and microphone permissions: every sandboxed app may play sound; recording needs the `microphone` grant (PipeWire's restricted socket blocks record streams; measured: playback works, recording answers "Access denied").
 - ⬜ Lightning payments to developers.
 
 ## Devices
@@ -92,10 +96,10 @@ See [MARKET.md](MARKET.md).
 
 ## Next
 
-1. Call audio: test in a real call (needs a SIM in the phone).
-2. Camera: still capture at full resolution and tuning files for IMX486/IMX376.
-3. Mobile data.
-4. Battery: measure idle drain and suspend.
-5. Market: separate sound and microphone permissions.
-6. Updates without a PC.
-7. Bluetooth tile and pairing.
+1. Updates without a PC ([UPDATES.md](UPDATES.md)): phase 1, the btrfs layout with a root per boot slot, is being built.
+2. Settings > Apps: per-app permissions and removal for sandboxed Android apps (being built).
+3. Camera: recover from a client killed mid-stream (being built), then still capture at full resolution and tuning files for IMX486/IMX376.
+4. Call audio: test in a real call (needs a SIM in the phone).
+5. Mobile data.
+6. Battery: measure idle drain and suspend (needs the phone unplugged).
+7. GPS: a fix outdoors, and location in Settings.

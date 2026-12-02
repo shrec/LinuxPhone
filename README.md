@@ -39,7 +39,12 @@ trust ([docs/MARKET.md](docs/MARKET.md)).
   <img src="docs/screenshots/2026-12-02-android-flower-finder.png" width="180" alt="an Android app (Kotlin RecyclerView sample) running natively in the revive-android sandbox">
 </p>
 <p align="center">
-  <img src="docs/screenshots/2026-11-29-quick-settings.png" width="180" alt="revive quick settings: Wi-Fi, brightness, theme, language, restart and power off">
+  <img src="docs/screenshots/2026-12-02-home-pages.png" width="180" alt="revive home screen: app pages with page dots above the dock">
+  <img src="docs/screenshots/2026-12-02-quick-settings.png" width="180" alt="pull-down quick settings: Wi-Fi and Bluetooth tiles, a gear for Settings, brightness, volume, rotation lock, restart and power off">
+  <img src="docs/screenshots/2026-12-02-settings.png" width="180" alt="the Settings panel: Wi-Fi, Bluetooth, Display, Sound, Lock screen, Language, System">
+  <img src="docs/screenshots/2026-12-02-camera-app.png" width="180" alt="revive's camera app: upright 30 fps viewfinder, shutter and the last photo's thumbnail">
+</p>
+<p align="center">
   <img src="docs/screenshots/2026-12-01-notifications-banner.png" width="180" alt="a notification banner on revive">
   <img src="docs/screenshots/2026-11-29-terminal-keyboard.png" width="180" alt="foot terminal with the on-screen keyboard">
   <img src="docs/screenshots/2026-11-29-home-light-ka.png" width="180" alt="revive light theme, home screen in Georgian">
@@ -85,10 +90,11 @@ More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
 
 **Camera**
 - ✅ All three cameras (two back, one front) through libcamera at 30 fps
-- 🟡 revive's own camera app with a smooth 30 fps viewfinder and photos is landing now (GNOME Snapshot stutters on this GPU); colours are basic, no tuning files yet
+- ✅ revive's own camera app: a smooth 30 fps viewfinder, back/front switch, photos to `~/Pictures` (GNOME Snapshot stuttered on this GPU)
+- 🟡 Picture quality: colours and exposure are basic (no tuning files for the sensors yet); photos are viewfinder-sized, 1152x864
 
 **Apps**
-- ✅ Any Debian app. Preinstalled: Firefox, Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, foot
+- ✅ Any Debian app. Preinstalled: Firefox, Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, Camera, foot
 - ✅ Android apps run natively through the [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer), each in its own sandbox that only gets the permissions you grant (network, camera, microphone, files) ([docs/ANDROID-APPS.md](docs/ANDROID-APPS.md))
 - 🟡 Android compatibility: simple apps and games run; many bigger apps do not yet
 - ✅ Decentralized app market on Nostr, no server and no accounts: search, web-of-trust ratings and reviews, verified installs, updates, Tor ([docs/MARKET.md](docs/MARKET.md))
