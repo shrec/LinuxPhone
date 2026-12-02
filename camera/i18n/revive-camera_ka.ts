@@ -29,6 +29,7 @@
     <message><source>Saved %1</source><translation>შენახულია: %1</translation></message>
     <message><source>The viewfinder is not available: GStreamer's Qt 6 plugin (gstreamer1.0-qt6) is missing.</source><translation>ხედის ეკრანი მიუწვდომელია: აკლია GStreamer-ის Qt 6 პლაგინი (gstreamer1.0-qt6).</translation></message>
     <message><source>Starting camera…</source><translation>კამერა ირთვება…</translation></message>
+    <message><source>Restarting the camera service…</source><translation>კამერის სერვისი თავიდან ირთვება…</translation></message>
     <message><source>Switch camera</source><translation>კამერის შეცვლა</translation></message>
     <message><source>Open the last photo</source><translation>ბოლო ფოტოს გახსნა</translation></message>
     <message><source>Take photo</source><translation>გადაღება</translation></message>

@@ -1,5 +1,6 @@
 #include "camerabackend.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QMetaObject>
 #include <QProcess>
@@ -121,6 +122,14 @@ private:
 CameraBackend::CameraBackend(QObject *parent)
     : QObject(parent)
 {
+    // Stop the stream while the window and the scene graph still exist: a quit from SIGTERM/SIGINT/SIGHUP
+    // (see main.cpp) takes the same path as closing the window, instead of relying on the destructor, which
+    // runs after the render thread is gone. A client that vanishes with the stream running wedges libcamera.
+    if (QCoreApplication::instance())
+        connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] { teardown(); });
+    m_recoveryTimer.setSingleShot(true);
+    m_recoveryTimer.setInterval(500);
+    connect(&m_recoveryTimer, &QTimer::timeout, this, &CameraBackend::pollCamerasAfterRestart);
     m_startTimeout.setSingleShot(true);
     m_startTimeout.setInterval(10000);
     connect(&m_startTimeout, &QTimer::timeout, this, [this] {
@@ -338,6 +347,9 @@ bool CameraBackend::buildPipeline(const CameraInfo &camera, bool fixedSize, QStr
 
 void CameraBackend::startPipeline()
 {
+    // WirePlumber is restarting: pollCamerasAfterRestart() starts the pipeline when the cameras are back.
+    if (m_restartingService)
+        return;
     teardown();
     if (!m_foreground || !m_videoItem) {
         if (m_state != Error)
@@ -391,6 +403,78 @@ void CameraBackend::fail(const QString &message)
     setState(Error, message);
 }
 
+// A camera client that vanished without stopping its stream (SIGKILL, a crash) leaves libcamera's CSI link
+// busy, and every later start fails with a format error until WirePlumber is restarted. Restart it, wait
+// for the camera nodes to come back, then start again. Only ever once per app start: m_serviceRestarted is
+// set here and never cleared, so a second failure ends in the error page with Retry.
+void CameraBackend::restartCameraService()
+{
+    m_serviceRestarted = true;
+    teardown();
+    m_recoveryRole = m_cameraIndex >= 0 && m_cameraIndex < m_cameras.size() ? m_cameras.at(m_cameraIndex).role
+                                                                             : QString();
+    // The restarted WirePlumber gives the camera nodes new object.serials: the old targets are stale.
+    m_cameras.clear();
+    m_cameraIndex = 0;
+    m_restartingService = true;
+    emit camerasChanged();
+    emit stateChanged();  // restartingService changed; the state stays Starting
+    qWarning("revive-camera: format negotiation failed twice, restarting WirePlumber");
+
+    auto *process = new QProcess(this);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    m_restartProcess = process;
+    // Called once, from finished or from a failed start (a crash emits both, a failed start only the error).
+    const auto done = [this, process] {
+        if (m_restartProcess != process)
+            return;
+        m_restartProcess = nullptr;
+        const QByteArray output = process->readAll().trimmed();
+        if (process->error() == QProcess::FailedToStart || process->exitStatus() != QProcess::NormalExit
+            || process->exitCode() != 0)
+            qWarning("revive-camera: restarting WirePlumber failed (exit code %d, %s): %s", process->exitCode(),
+                     qPrintable(process->errorString()), output.constData());
+        process->deleteLater();
+        // Whether it worked or not, look for the cameras and try once more: the worst case is the error page.
+        m_recoveryClock.start();
+        m_recoveryTimer.start();
+    };
+    connect(process, &QProcess::finished, this, done);
+    connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            done();
+    });
+    // A systemctl that hangs must not leave "Restarting..." on the screen for ever.
+    QTimer::singleShot(15000, process, [process] {
+        if (process->state() != QProcess::NotRunning)
+            process->kill();
+    });
+    process->start(QStringLiteral("systemctl"), {QStringLiteral("--user"), QStringLiteral("restart"),
+                                                 QStringLiteral("wireplumber")});
+}
+
+// Every 500 ms after the restart (up to 10 s): are the camera nodes back? Then start the viewfinder again.
+void CameraBackend::pollCamerasAfterRestart()
+{
+    if (!m_restartingService)
+        return;
+    enumerateCameras();
+    if (m_cameras.isEmpty() && m_recoveryClock.elapsed() < 10000) {
+        m_recoveryTimer.start();
+        return;
+    }
+    // Back to the camera the user had selected (enumerateCameras() starts at 0).
+    for (qsizetype i = 0; i < m_cameras.size(); ++i) {
+        if (m_cameras.at(i).role == m_recoveryRole)
+            m_cameraIndex = int(i);
+    }
+    m_restartingService = false;
+    m_fixedSize = true;  // the 4:3 mode again; the plain fallback is still there if it is refused
+    emit camerasChanged();
+    emit stateChanged();
+    startPipeline();  // no cameras after 10 s: "No camera found", with Retry
+}
+
 void CameraBackend::setState(State state, const QString &errorText)
 {
     if (m_state == state && m_errorText == errorText)
@@ -414,11 +498,15 @@ void CameraBackend::onBusError(quint64 generation, const QString &message, const
         return;
     // Asked for 1152x864 and the camera cannot do it: once more with whatever it offers. PipeWire's camera
     // node reports that as "no more input formats" rather than "not negotiated".
-    const QString all = (message + debug).toLower();
-    if (m_fixedSize
-        && (all.contains(QLatin1String("negotiat")) || all.contains(QLatin1String("no more input formats")))) {
+    if (m_fixedSize && CameraUtil::isFormatError(message, debug)) {
         m_fixedSize = false;
         startPipeline();
+        return;
+    }
+    // Still a format error with the plain fallback: a camera client that was killed mid-stream can leave the
+    // CSI link busy, which only a WirePlumber restart clears. Once per app start.
+    if (CameraUtil::shouldRestartCameraService(message, debug, m_fixedSize, m_serviceRestarted)) {
+        restartCameraService();
         return;
     }
     fail(CameraUtil::readableError(message, debug));

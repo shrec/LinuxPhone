@@ -52,4 +52,16 @@ int videoFlipMethod(int libcameraRotation);
 // A message from GStreamer (error text and debug text) as a sentence a person can act on.
 QString readableError(const QString &message, const QString &debug);
 
+// True when a GStreamer error is a format negotiation failure: "not negotiated", "Format negotiation
+// failed", or PipeWire's camera node saying "no more input formats" (matched case-insensitively in the
+// message and the debug text together).
+bool isFormatError(const QString &message, const QString &debug);
+
+// Whether a failed start should restart WirePlumber (once per app start). A camera client that was killed
+// mid-stream leaves libcamera's CSI link busy and every later start fails with a format error until
+// WirePlumber restarts. Only a format error counts, and only when the plain video/x-raw fallback was
+// already tried (`fixedSize` is false) and the restart has not been done yet in this run.
+bool shouldRestartCameraService(const QString &message, const QString &debug, bool fixedSize,
+                                bool alreadyRestarted);
+
 }  // namespace CameraUtil

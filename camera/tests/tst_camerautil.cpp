@@ -193,6 +193,39 @@ private slots:
         QCOMPARE(readableError(QString(), QString()), QStringLiteral("The camera stopped working."));
         QVERIFY(readableError(QStringLiteral("boom"), QString()).endsWith(QStringLiteral("\nboom")));
     }
+
+    void formatErrorsAreRecognised()
+    {
+        QVERIFY(isFormatError(QStringLiteral("Format negotiation failed"), QString()));
+        QVERIFY(isFormatError(QStringLiteral("Internal data stream error"),
+                              QStringLiteral("streaming stopped, reason not-negotiated (-4)")));
+        QVERIFY(isFormatError(QStringLiteral("stream error"), QStringLiteral("pipewire: no more input formats")));
+        QVERIFY(isFormatError(QStringLiteral("NO MORE INPUT FORMATS"), QString()));
+        QVERIFY(!isFormatError(QStringLiteral("Device is busy"), QString()));
+        QVERIFY(!isFormatError(QStringLiteral("node not found"), QStringLiteral("../src/pipewiresrc.c")));
+        QVERIFY(!isFormatError(QString(), QString()));
+    }
+
+    void wirePlumberRestartDecision()
+    {
+        const QString negotiation = QStringLiteral("Format negotiation failed");
+        const QString debug = QStringLiteral("streaming stopped, reason not-negotiated (-4)");
+        // After the plain video/x-raw fallback, the first format error restarts WirePlumber...
+        QVERIFY(shouldRestartCameraService(negotiation, QString(), false, false));
+        QVERIFY(shouldRestartCameraService(QStringLiteral("Internal data stream error"), debug, false, false));
+        QVERIFY(shouldRestartCameraService(QStringLiteral("stream error: no more input formats"), QString(), false,
+                                           false));
+        // ...but not before the fallback was tried (the fixed 1152x864 size is still requested)...
+        QVERIFY(!shouldRestartCameraService(negotiation, debug, true, false));
+        // ...and never a second time in the same run.
+        QVERIFY(!shouldRestartCameraService(negotiation, debug, false, true));
+        QVERIFY(!shouldRestartCameraService(negotiation, debug, true, true));
+        // Other errors have other causes: no restart.
+        QVERIFY(!shouldRestartCameraService(QStringLiteral("Device is busy"), QString(), false, false));
+        QVERIFY(!shouldRestartCameraService(QStringLiteral("node not found"), QString(), false, false));
+        QVERIFY(!shouldRestartCameraService(QStringLiteral("no element \"qml6glsink\""), QString(), false, false));
+        QVERIFY(!shouldRestartCameraService(QString(), QString(), false, false));
+    }
 };
 
 QTEST_GUILESS_MAIN(TstCameraUtil)

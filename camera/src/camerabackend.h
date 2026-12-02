@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QObject>
+#include <QElapsedTimer>
 #include <QPointer>
+#include <QProcess>
 #include <QQuickItem>
 #include <QStringList>
 #include <QTimer>
@@ -23,6 +25,8 @@ class CameraBackend : public QObject
     QML_ELEMENT
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged)
+    // True while WirePlumber is being restarted to free a wedged camera (the state is Starting then).
+    Q_PROPERTY(bool restartingService READ restartingService NOTIFY stateChanged)
     Q_PROPERTY(int cameraCount READ cameraCount NOTIFY camerasChanged)
     Q_PROPERTY(int cameraIndex READ cameraIndex NOTIFY camerasChanged)
     Q_PROPERTY(QString cameraLabel READ cameraLabel NOTIFY camerasChanged)
@@ -44,6 +48,7 @@ public:
 
     State state() const { return m_state; }
     QString errorText() const { return m_errorText; }
+    bool restartingService() const { return m_restartingService; }
     int cameraCount() const { return int(m_cameras.size()); }
     int cameraIndex() const { return m_cameraIndex; }
     QString cameraLabel() const;
@@ -90,6 +95,8 @@ private:
     bool buildPipeline(const CameraUtil::CameraInfo &camera, bool fixedSize, QString *error);
     void teardown();
     void fail(const QString &message);
+    void restartCameraService();
+    void pollCamerasAfterRestart();
     void setState(State state, const QString &errorText = QString());
     void setCapturing(bool capturing);
     void savePhoto(const QByteArray &jpeg);
@@ -111,4 +118,11 @@ private:
     std::atomic<bool> m_stillPending{false};
     QTimer m_startTimeout;
     QTimer m_stillTimeout;
+    // Recovery from a wedged camera (see restartCameraService()): WirePlumber is restarted at most once per run.
+    bool m_serviceRestarted = false;
+    bool m_restartingService = false;
+    QString m_recoveryRole;           // the camera that was selected, to select it again afterwards
+    QProcess *m_restartProcess = nullptr;
+    QTimer m_recoveryTimer;           // polls for the camera nodes after the restart
+    QElapsedTimer m_recoveryClock;
 };

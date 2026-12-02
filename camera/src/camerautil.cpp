@@ -177,4 +177,16 @@ QString readableError(const QString &message, const QString &debug)
     return text + QLatin1Char('\n') + detail;
 }
 
+bool isFormatError(const QString &message, const QString &debug)
+{
+    const QString all = (message + QLatin1Char(' ') + debug).toLower();
+    return all.contains(QLatin1String("negotiat")) || all.contains(QLatin1String("no more input formats"));
+}
+
+bool shouldRestartCameraService(const QString &message, const QString &debug, bool fixedSize,
+                                bool alreadyRestarted)
+{
+    return !alreadyRestarted && !fixedSize && isFormatError(message, debug);
+}
+
 }  // namespace CameraUtil

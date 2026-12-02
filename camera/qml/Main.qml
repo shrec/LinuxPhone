@@ -49,7 +49,7 @@ Window {
     Text {
         anchors.centerIn: parent
         visible: camera.state === CameraBackend.Starting
-        text: qsTr("Starting camera…")
+        text: camera.restartingService ? qsTr("Restarting the camera service…") : qsTr("Starting camera…")
         color: Colors.muted
         font.pixelSize: 16
     }
