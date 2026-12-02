@@ -73,7 +73,7 @@ Page {
                 visible: page.backend.error !== ""
                 text: page.backend.error
                 color: Colors.error
-                wrapMode: Text.WordWrap
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                 Layout.fillWidth: true
             }
 
@@ -150,7 +150,7 @@ Page {
                             Label {
                                 visible: review.modelData.text !== ""
                                 text: review.modelData.text
-                                wrapMode: Text.WordWrap
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                 Layout.fillWidth: true
                             }
                         }
@@ -182,7 +182,7 @@ Page {
                     visible: page.mine && page.backend.installError !== ""
                     text: page.backend.installError
                     color: Colors.error
-                    wrapMode: Text.WordWrap
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                     Layout.fillWidth: true
                 }
                 Card {
@@ -191,7 +191,7 @@ Page {
                         text: page.backend.installLog
                         font.family: "monospace"
                         font.pixelSize: 12
-                        wrapMode: Text.WrapAnywhere
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                         Layout.fillWidth: true
                     }
                 }

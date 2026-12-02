@@ -3,5 +3,6 @@ Type=Application
 Name=Market
 Comment=Find, install and manage Android apps
 Exec=revive-market-app
+Icon=revive-market
 Terminal=false
 Categories=Utility;

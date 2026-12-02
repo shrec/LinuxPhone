@@ -10,6 +10,17 @@ Page {
 
     function shortNpub(npub) { return npub.length > 16 ? npub.substring(0, 16) + "…" : npub }
 
+    // Drop the search field's focus and close the on-screen keyboard; tapping the field opens it again.
+    function dismissKeyboard() {
+        field.focus = false
+        page.forceActiveFocus()
+        Qt.inputMethod.hide()
+    }
+    function submitSearch(query) {
+        page.backend.search(query)
+        dismissKeyboard()
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 12
@@ -35,19 +46,19 @@ Page {
                 inputMethodHints: Qt.ImhNoPredictiveText
                 Layout.fillWidth: true
                 Layout.preferredHeight: Colors.touch
-                onAccepted: page.backend.search(text)
+                onAccepted: page.submitSearch(text)
             }
             Button {
                 text: qsTr("Search")
                 Layout.preferredHeight: Colors.touch
-                onClicked: page.backend.search(field.text)
+                onClicked: page.submitSearch(field.text)
             }
         }
         Label {
             visible: page.backend.error !== ""
             text: page.backend.error
             color: Colors.error
-            wrapMode: Text.WordWrap
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             Layout.fillWidth: true
         }
         BusyIndicator {
@@ -111,7 +122,10 @@ Page {
                         Layout.fillWidth: true
                     }
                 }
-                onClicked: page.openApp(row.appId, row.pubkey)
+                onClicked: {
+                    page.dismissKeyboard()
+                    page.openApp(row.appId, row.pubkey)
+                }
             }
             Label {
                 anchors.centerIn: parent

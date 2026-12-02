@@ -108,6 +108,9 @@ for a in $APPS; do
         && mkdir -p "$1/usr/share/applications" \
         && tr -d "\r" < "$SRC/tools/market/revive-market.desktop" > "$1/usr/share/applications/revive-market.desktop" \
         && chmod 0644 "$1/usr/share/applications/revive-market.desktop" \
+        && mkdir -p "$1/usr/share/icons/hicolor/scalable/apps" \
+        && tr -d "\r" < "$SRC/market/icons/revive-market.svg" > "$1/usr/share/icons/hicolor/scalable/apps/revive-market.svg" \
+        && chmod 0644 "$1/usr/share/icons/hicolor/scalable/apps/revive-market.svg" \
         && ln -sfn ../lib/revive/market/revive-market "$1/usr/bin/revive-market"'
       # tr -d '\r': a CRLF checkout on a Windows host must not break the #! line
       ANDROID_HOOK=(--customize-hook="tar -C \"\$1\" --no-same-owner --no-overwrite-dir -xzf \"$SRC/out/atl/atl-stage.tar.gz\" \
