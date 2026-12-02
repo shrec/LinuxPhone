@@ -48,7 +48,8 @@ android-translation-layer --install app.apk                         # add a laun
   without it and ran.
 - `--sdk-int N` sets the Android `SDK_INT` the app sees. By default ATL uses the app's minSdk, which
   decides which resource directories (`drawable-v24`, ...) and which code paths are used. The flower
-  finder needs `--sdk-int 24`; with `--sdk-int 30` it aborts on a missing `WindowInsets.inset(IIII)`.
+  finder needs `--sdk-int 24` here; with `--sdk-int 30` it aborts on a missing `WindowInsets.inset(IIII)`.
+  (`revive-android install` below chooses this automatically.)
 - The first start of an APK took about 45-70 seconds in the tests (dex2oat compiles the app's code).
 - The app gets a GTK window with a header bar that has back and close buttons.
 
@@ -65,13 +66,21 @@ so the app only sees what you granted.
 ```sh
 revive-android install app.apk                           # no grants: no network, no camera, no files
 revive-android install app.apk --grant network,files     # grant groups at install time
-revive-android install app.apk --sdk-int 24              # the SDK_INT the app sees (see "Try an APK")
+revive-android install app.apk --sdk-int 24              # override the automatically chosen SDK_INT (see below)
 revive-android permissions org.example.app               # show what the app requests and what is granted
 revive-android permissions org.example.app grant camera  # change a grant (takes effect at the next start)
 revive-android permissions org.example.app revoke network
 revive-android run org.example.app                       # start it from a terminal
 revive-android remove org.example.app                    # remove the app, its launcher entry and its data
 ```
+
+Without `--sdk-int`, `install` looks at the APK's resources with revive-port: when some exist only in
+version-qualified folders above the app's minSdk (the flower finder's images are only in `drawable-v24`),
+it stores the highest of those versions as the app's `SDK_INT` and prints why, for example
+`SDK_INT 24: some resources exist only for Android 24+ (override with --sdk-int)`. An explicit `--sdk-int`
+always wins. When there is nothing to suggest, or revive-port cannot be read (a warning is printed), no
+`SDK_INT` is stored and ATL uses the app's minSdk as before; the install still succeeds. The Market's
+install goes through the same command.
 
 - `install` reads the manifest, copies the APK to `~/.local/share/revive-android/<package>/<package>.apk`
   (ATL names its data directory after the APK file name, and it aborts on a very short APK path, so the file
@@ -146,7 +155,7 @@ Measured on the Xiaomi Mi A2 with APKs from the
 |---|---|
 | `org.happysanta.gd_29.apk` (Gravity Defied, a game; started with `-l org/happysanta/gd/GDActivity`) | works: splash screen, main menu, menus react to touch |
 | `compose_demo_app.apk` (Jetpack Compose demo, started without `-l`) | works: the UI renders |
-| `views_widgets_samples_flower_finder.apk` (Kotlin RecyclerView sample, run with `--sdk-int 24`) | works: the "Flower finder" list shows its flower images, and tapping a flower opens its detail page. Its images exist only in `drawable-v24` and ATL sets `SDK_INT` to the app's minSdk, hence `--sdk-int 24`. Without the flag it aborts on `Resources$NotFoundException` (`drawable/rose`); with `--sdk-int 30` it aborts on a missing `WindowInsets.inset(IIII)`. Before the local ATL patch it aborted with `IllegalStateException: Restarter must be created only during owner's initialization stage` |
+| `views_widgets_samples_flower_finder.apk` (Kotlin RecyclerView sample; `revive-android install` picks `--sdk-int 24` by itself) | works: the "Flower finder" list shows its flower images, and tapping a flower opens its detail page. Its images exist only in `drawable-v24` and ATL sets `SDK_INT` to the app's minSdk, hence SDK_INT 24, which `revive-android install` now chooses automatically from the APK's resources (running `android-translation-layer` directly needs `--sdk-int 24`). Without it the app aborts on `Resources$NotFoundException` (`drawable/rose`); with `--sdk-int 30` it aborts on a missing `WindowInsets.inset(IIII)`. Before the local ATL patch it aborted with `IllegalStateException: Restarter must be created only during owner's initialization stage` |
 
 Three APKs are not a compatibility statement. "Works" above means a short test: Gravity Defied showed its
 menus and took touch input, the Compose demo drew its UI. Not every feature of either app was checked.

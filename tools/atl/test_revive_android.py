@@ -312,6 +312,42 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ra.ReviveError):
             self.install(apk=str(junk))
 
+    def v24_apk(self):
+        return write_apk(self.tmp, name="v24.apk", files={"res/drawable-v24/rose.png": b"x"})  # minSdk is 21
+
+    def test_sdk_int_is_chosen_from_the_resources(self):
+        self.install(apk=self.v24_apk())
+        self.assertEqual(self.config()["sdk_int"], 24)
+        self.assertIn("SDK_INT 24: some resources exist only for Android 24+ (override with --sdk-int)", self.lines)
+
+    def test_explicit_sdk_int_wins_over_the_suggestion(self):
+        self.install(sdk_int=30, apk=self.v24_apk())
+        self.assertEqual(self.config()["sdk_int"], 30)
+        self.assertFalse(any(line.startswith("SDK_INT") for line in self.lines))
+
+    def test_no_suggestion_leaves_sdk_int_unset(self):
+        self.install()
+        self.assertIsNone(self.config()["sdk_int"])
+        self.assertFalse(any(line.startswith("SDK_INT") for line in self.lines))
+
+    def test_revive_port_failure_does_not_fail_the_install(self):
+        with mock.patch.object(ra, "load_port", side_effect=[ra.load_port(), ra.ReviveError("no revive-port")]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(self.install(apk=self.v24_apk()), "com.example.app")
+        self.assertIsNone(self.config()["sdk_int"])
+        self.assertIn("warning", err.getvalue())
+
+    def test_a_failing_suggestion_does_not_fail_the_install(self):
+        port = mock.Mock(sdk_resources=mock.Mock(side_effect=RuntimeError("boom")))
+        port.parse_axml = ra.load_port().parse_axml
+        port.manifest_info = ra.load_port().manifest_info
+        port.resolve_string = ra.load_port().resolve_string
+        with mock.patch.object(ra, "load_port", return_value=port):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.install(apk=self.v24_apk())
+        self.assertIsNone(self.config()["sdk_int"])
+
 
 class ManifestParserTests(unittest.TestCase):
     def test_the_parser_comes_from_revive_port(self):

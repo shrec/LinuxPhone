@@ -320,9 +320,26 @@ def out_groups(out, grantable, unavailable, granted):
         out("Not available in the sandbox: %s" % ", ".join(unavailable))
 
 
+def suggest_sdk_int(apk, min_sdk):
+    """revive-port's suggested SDK_INT for an APK whose resources exist only above its minSdk, or None.
+    Never raises: a failure is a warning on stderr and the old behaviour (no sdk_int)."""
+    try:
+        port = load_port()
+        with zipfile.ZipFile(apk) as z:
+            names = z.namelist()
+        return port.sdk_resources(names, min_sdk).get("suggested_sdk_int")
+    except Exception as e:  # revive-port missing, broken or confused by an odd APK: the install goes on
+        sys.stderr.write("warning: cannot choose SDK_INT from the resources (%s); ATL will use the app's minSdk\n" % e)
+        return None
+
+
 def cmd_install(apk, grant=(), sdk_int=None, home=None, out=print):
     home = home or home_dir()
     info, label = read_manifest(apk)
+    if sdk_int is None:
+        sdk_int = suggest_sdk_int(apk, info["min_sdk"])
+        if sdk_int is not None:
+            out("SDK_INT %d: some resources exist only for Android %d+ (override with --sdk-int)" % (sdk_int, sdk_int))
     package = validate_package(info["package"])
     grantable, unavailable = requested_groups(info["permissions"])
     groups = parse_groups(grant)
