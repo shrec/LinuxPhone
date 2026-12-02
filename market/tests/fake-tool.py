@@ -33,7 +33,7 @@ import time
 AUTHOR = "a" * 64
 OTHER = "b" * 64
 APP_ID = "org.maps.viewer"
-GRANTABLE = ("network", "camera", "audio", "files")
+GRANTABLE = ("network", "camera", "microphone", "files")
 
 APPS = [
     {"app_id": APP_ID, "name": "Atlas", "summary": "Offline maps and routes", "npub": "npub1" + "q" * 58,

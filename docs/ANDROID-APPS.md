@@ -111,12 +111,41 @@ Android permissions map to groups. You can only grant a group the app requests i
 |---|---|---|
 | `network` | `INTERNET` | network access (`--share-net`); without it the app has no network at all |
 | `camera` | `CAMERA` | the `/dev/video*` and `/dev/media*` devices |
-| `audio` | `RECORD_AUDIO` | the PipeWire and PulseAudio sockets in `$XDG_RUNTIME_DIR` |
+| `microphone` | `RECORD_AUDIO` | the real PulseAudio socket (`$XDG_RUNTIME_DIR/pulse/native`), so the app can record; `audio` is the old name and still works |
 | `files` | `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `MANAGE_EXTERNAL_STORAGE`, `READ_MEDIA_*` | `~/Documents`, `~/Downloads`, `~/Music`, `~/Pictures` and `~/Videos` (those that exist), read and write |
 
 Location (`ACCESS_*_LOCATION`) and contacts (`READ_CONTACTS`, `WRITE_CONTACTS`) permissions are reported as
 requested, but there is no group to grant: the sandbox has no location service and no contacts access, so the
 app never gets them. Notifications are always allowed.
+
+#### Sound and microphone
+
+Sound is always allowed; only recording needs the `microphone` grant. The image ships a second pipewire-pulse
+address, `$XDG_RUNTIME_DIR/pulse/revive-playback`, whose clients get the access `revive-playback`. Three layers
+keep an app without the grant from recording through it:
+
+1. **Record streams are refused by pipewire-pulse.** A `pulse.rules` entry in
+   `rootfs/etc/pipewire/pipewire-pulse.conf.d/60-revive-sandbox.conf` (matching `pipewire.client.access`) sets the
+   quirks `block-record-stream`, `block-source-volume` and `block-sink-volume` for those clients: every record
+   stream, including one on `@DEFAULT_MONITOR@` (what other apps play), fails with "Access denied". Playback works.
+2. **Sources are hidden by WirePlumber.** A permission manager in
+   `rootfs/etc/wireplumber/wireplumber.conf.d/60-revive-sandbox.conf` gives those clients `rx` only (no write or
+   metadata rights, so they cannot change defaults, other streams or the volume of others) and removes every
+   permission on `Audio/Source`, `Audio/Source/Virtual` and `Audio/Duplex` nodes. This is defence in depth: hiding
+   sources alone was not enough, a monitor recording of another app's tone still worked (rms 276).
+3. **No module loading.** `pulse.allow-module-loading = false` in the same pipewire-pulse file; otherwise an app
+   could load `module-loopback` through the pulse protocol and capture the microphone server-side. The setting is
+   global, but nothing on revive loads pulse modules (callaudiod switches card profiles, it does not load modules).
+
+Measured on the phone (PipeWire 1.6.11, WirePlumber 0.5.19) with libpulse-simple: a playback stream works on the
+playback socket, microphone and monitor record streams are refused there, while the normal socket records the
+microphone (rms 5.4-8.3).
+
+`revive-android run` binds that socket into every sandbox at `$XDG_RUNTIME_DIR/pulse/native` (when it exists),
+or the real `pulse/native` when `microphone` is granted, and sets `PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native`
+and `SDL_AUDIODRIVER=pulseaudio` (ATL plays sound through SDL2, which can use PulseAudio). `pipewire-0` is never
+bound. An `app.json` or a `--grant`/`permissions` argument that says `audio` is read as `microphone` and written
+back as `microphone`; `revive-android permissions` prints `microphone`.
 
 ### What the sandbox is, and what is not isolated yet
 
@@ -132,8 +161,13 @@ The real D-Bus session bus is never bound: the app only reaches a proxy that all
 
 Not isolated yet:
 
-- **`audio` is sound and microphone.** The PipeWire and PulseAudio sockets cannot tell playback from
-  recording, so granting `audio` also lets the app record from the microphone.
+- **Sound is not a grant; only recording is.** Every app gets the playback-only PulseAudio socket, like Android,
+  where any app may play sound and only `RECORD_AUDIO` is asked for. Record streams on that socket are refused
+  by pipewire-pulse, sources are hidden by WirePlumber, and pulse modules cannot be loaded. The `microphone` grant
+  swaps in the real PulseAudio socket. The PipeWire socket (`pipewire-0`) is never bound, because its native
+  protocol has no such restriction. This depends on the PipeWire configuration that ships in the image (see
+  "Sound and microphone" above); on a device without it, `revive-playback` does not exist and the app has no
+  sound until the config is installed.
 - **Location and contacts are unavailable**, not "denied on request": no grant exists.
 - `/etc` is readable (hostname, network configuration files, but not secrets in home folders), `/sys` is
   readable, and `/dev/dri` (the GPU) is always available.

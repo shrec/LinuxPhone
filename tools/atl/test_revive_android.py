@@ -84,7 +84,7 @@ def write_apk(directory, tree=None, name="app.apk", files=None):
 
 class SandboxArgvTests(unittest.TestCase):
     def test_network_only_with_the_grant(self):
-        self.assertNotIn("--share-net", argv_for(["camera", "audio", "files"]))
+        self.assertNotIn("--share-net", argv_for(["camera", "microphone", "files"]))
         self.assertIn("--share-net", argv_for(["network"]))
         self.assertLess(argv_for(["network"]).index("--unshare-all"), argv_for(["network"]).index("--share-net"))
 
@@ -108,25 +108,31 @@ class SandboxArgvTests(unittest.TestCase):
         self.assertTrue(has_seq(argv, "--ro-bind", RUN + "/wayland-1", RUN + "/wayland-1"))
 
     def test_camera_devices_only_with_the_grant(self):
-        without = argv_for(["network", "audio", "files"])
+        without = argv_for(["network", "microphone", "files"])
         for dev in ("/dev/video0", "/dev/video1", "/dev/media0"):
             self.assertNotIn(dev, without)
         granted = argv_for(["camera"])
         for dev in ("/dev/video0", "/dev/video1", "/dev/media0"):
             self.assertTrue(has_seq(granted, "--dev-bind", dev, dev))
 
-    def test_audio_sockets_only_with_the_grant(self):
-        without = argv_for(["network", "camera", "files"])
+    def test_sound_always_bound_as_playback_only_unless_microphone_granted(self):
+        without = argv_for(["network", "camera", "files"], existing=EXISTING | {RUN + "/pulse/revive-playback"})
         self.assertNotIn(RUN + "/pipewire-0", without)
-        self.assertNotIn(RUN + "/pulse/native", without)
-        granted = argv_for(["audio"])
-        self.assertTrue(has_seq(granted, "--ro-bind", RUN + "/pipewire-0", RUN + "/pipewire-0"))
+        self.assertFalse(has_seq(without, "--ro-bind", RUN + "/pulse/native", RUN + "/pulse/native"))
+        self.assertTrue(has_seq(without, "--ro-bind", RUN + "/pulse/revive-playback", RUN + "/pulse/native"))
+        granted = argv_for(["microphone"])
+        self.assertNotIn(RUN + "/pipewire-0", granted)
         self.assertTrue(has_seq(granted, "--ro-bind", RUN + "/pulse/native", RUN + "/pulse/native"))
-        only_pulse = argv_for(["audio"], existing={RUN + "/pulse/native"})  # missing sockets are skipped
-        self.assertNotIn(RUN + "/pipewire-0", only_pulse)
+        no_sockets = argv_for(["microphone"], existing=set())
+        self.assertNotIn(RUN + "/pulse/native", no_sockets)
+
+    def test_sdl_and_pulse_env_always_set(self):
+        env = setenvs(argv_for())
+        self.assertEqual(env["SDL_AUDIODRIVER"], "pulseaudio")
+        self.assertEqual(env["PULSE_SERVER"], "unix:" + RUN + "/pulse/native")
 
     def test_home_folders_only_with_files(self):
-        without = argv_for(["network", "camera", "audio"])
+        without = argv_for(["network", "camera", "microphone"])
         for folder in ("Documents", "Pictures"):
             self.assertNotIn(HOME + "/" + folder, without)
         granted = argv_for(["files"])
@@ -135,7 +141,7 @@ class SandboxArgvTests(unittest.TestCase):
         self.assertNotIn(HOME + "/Music", granted)  # does not exist on the host
 
     def test_real_session_bus_is_never_bound(self):
-        argv = argv_for(["network", "camera", "audio", "files"])
+        argv = argv_for(["network", "camera", "microphone", "files"])
         self.assertTrue(has_seq(argv, "--ro-bind", PROXY, RUN + "/bus"))
         binds = [argv[i + 1] for i in range(len(argv)) if argv[i] in ("--ro-bind", "--bind", "--dev-bind")]
         self.assertNotIn(RUN + "/bus", binds)  # as a source: only the proxy socket is
@@ -147,7 +153,8 @@ class SandboxArgvTests(unittest.TestCase):
         env = setenvs(argv_for(["network"]))
         self.assertEqual(env, {
             "HOME": HOME, "PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": RUN, "WAYLAND_DISPLAY": "wayland-1",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + RUN + "/bus", "LANG": "ka_GE.UTF-8", "LC_ALL": "C"})
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + RUN + "/bus", "LANG": "ka_GE.UTF-8", "LC_ALL": "C",
+            "SDL_AUDIODRIVER": "pulseaudio", "PULSE_SERVER": "unix:" + RUN + "/pulse/native"})
         argv = argv_for(["network"])
         self.assertNotIn("SSH_AUTH_SOCK", argv)
         self.assertNotIn("SECRET_TOKEN", argv)
@@ -180,7 +187,7 @@ class PermissionTests(unittest.TestCase):
         group = ra.permission_group
         self.assertEqual(group("android.permission.INTERNET"), "network")
         self.assertEqual(group("android.permission.CAMERA"), "camera")
-        self.assertEqual(group("android.permission.RECORD_AUDIO"), "audio")
+        self.assertEqual(group("android.permission.RECORD_AUDIO"), "microphone")
         for p in ("READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "MANAGE_EXTERNAL_STORAGE",
                   "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO"):
             self.assertEqual(group("android.permission." + p), "files", p)
@@ -199,7 +206,11 @@ class PermissionTests(unittest.TestCase):
                 ra.check_grantable(g, ["network"])
 
     def test_parse_groups(self):
-        self.assertEqual(ra.parse_groups(["network,camera", "audio", "network"]), ["network", "camera", "audio"])
+        self.assertEqual(ra.parse_groups(["network,camera", "microphone", "network"]),
+                         ["network", "camera", "microphone"])
+        self.assertEqual(ra.parse_groups(["network,camera", "audio", "network"]),  # old name of `microphone`
+                         ["network", "camera", "microphone"])
+        self.assertEqual(ra.parse_groups(["audio,microphone"]), ["microphone"])
         with self.assertRaises(ra.ReviveError):
             ra.parse_groups(["sms"])
 
@@ -282,6 +293,40 @@ class InstallTests(unittest.TestCase):
             with self.assertRaises(ra.ReviveError, msg=group):
                 ra.cmd_permissions("com.example.app", "grant", group, home=self.home, out=self.lines.append)
         self.assertEqual(self.config()["groups"], [])
+
+    def mic_apk(self):
+        return write_apk(self.tmp, manifest_tree(permissions=("INTERNET", "RECORD_AUDIO")), "mic.apk")
+
+    def test_record_audio_is_the_microphone_group(self):
+        self.install(apk=self.mic_apk())
+        self.assertIn("Requests: network, microphone", "\n".join(self.lines))
+        self.assertEqual(ra.cmd_permissions("com.example.app", "grant", "microphone", home=self.home,
+                                            out=self.lines.append), ["microphone"])
+        self.assertEqual(self.config()["groups"], ["microphone"])
+
+    def test_audio_alias_in_grant_arguments_means_microphone(self):
+        self.install(["network", "audio"], apk=self.mic_apk())
+        self.assertEqual(self.config()["groups"], ["network", "microphone"])
+        ra.cmd_permissions("com.example.app", "revoke", "audio", home=self.home, out=self.lines.append)
+        self.assertEqual(self.config()["groups"], ["network"])
+        self.assertEqual(ra.cmd_permissions("com.example.app", "grant", "audio", home=self.home,
+                                            out=self.lines.append), ["network", "microphone"])
+        self.assertEqual(self.config()["groups"], ["network", "microphone"])
+
+    def test_old_app_json_with_audio_is_read_as_microphone_and_rewritten(self):
+        self.install(apk=self.mic_apk())
+        config = self.config()
+        config["groups"] = ["network", "audio"]
+        ra.save_config(self.paths, config)
+        self.lines.clear()
+        self.assertEqual(ra.cmd_permissions("com.example.app", home=self.home, out=self.lines.append),
+                         ["network", "microphone"])
+        report = "\n".join(self.lines)
+        self.assertIn("Granted: network, microphone", report)
+        self.assertNotIn("audio", report)
+        ra.cmd_permissions("com.example.app", "grant", "network", home=self.home, out=self.lines.append)
+        self.assertEqual(self.config()["groups"], ["network", "microphone"])  # written back as `microphone`
+        self.assertEqual(ra.config_groups({"groups": ["audio", "files"]}), ["microphone", "files"])
 
     def test_permissions_of_an_unknown_package(self):
         with self.assertRaises(ra.ReviveError):

@@ -489,12 +489,19 @@ private slots:
         QVERIFY(requested.isEmpty() && granted.isEmpty() && unavailable.isEmpty());
 
         QVERIFY(MarketBackend::parsePermissions(
-            QStringLiteral("Granted camera for x (takes effect at the next start)\nRequests: audio, files, contacts, location\n"
-                           "Granted: audio, files\nNot available in the sandbox: location, contacts\n"),
+            QStringLiteral("Granted camera for x (takes effect at the next start)\nRequests: microphone, files, contacts, location\n"
+                           "Granted: microphone, files\nNot available in the sandbox: location, contacts\n"),
             &requested, &granted, &unavailable));
-        QCOMPARE(requested, (QStringList{QStringLiteral("audio"), QStringLiteral("files")}));
-        QCOMPARE(granted, (QStringList{QStringLiteral("audio"), QStringLiteral("files")}));
+        QCOMPARE(requested, (QStringList{QStringLiteral("microphone"), QStringLiteral("files")}));
+        QCOMPARE(granted, (QStringList{QStringLiteral("microphone"), QStringLiteral("files")}));
         QCOMPARE(unavailable, (QStringList{QStringLiteral("contacts"), QStringLiteral("location")}));
+
+        // Output of an older revive-android: `audio` is the same thing as `microphone`.
+        QVERIFY(MarketBackend::parsePermissions(
+            QStringLiteral("Requests: audio, files\nGranted: audio\n"), &requested, &granted, &unavailable));
+        QCOMPARE(requested, (QStringList{QStringLiteral("microphone"), QStringLiteral("files")}));
+        QCOMPARE(granted, QStringList{QStringLiteral("microphone")});
+        QVERIFY(unavailable.isEmpty());
 
         QVERIFY(!MarketBackend::parsePermissions(QStringLiteral("hello\n"), &requested, &granted, &unavailable));
     }

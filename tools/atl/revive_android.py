@@ -6,7 +6,8 @@
     revive-android permissions PACKAGE [grant|revoke GROUP]
     revive-android remove PACKAGE
 
-The app only gets what the user granted. Groups: network, camera, audio, files. Location and contacts
+The app only gets what the user granted. Groups: network, camera, microphone, files (`audio` is the old name
+of `microphone`). Every app can play sound; only `microphone` lets it record. Location and contacts
 permissions are reported but cannot be granted (the sandbox has nothing to give). Python 3 standard
 library only. See docs/ANDROID-APPS.md.
 
@@ -31,12 +32,12 @@ ATL = "android-translation-layer"
 SYSTEM_PORT = "/usr/lib/revive/revive_port.py"  # installed under /usr/lib/revive by build.sh
 REPO_PORT = Path(__file__).resolve().parent.parent / "revive-port" / "revive-port.py"  # a checkout (tests)
 
-GRANTABLE = ("network", "camera", "audio", "files")
+GRANTABLE = ("network", "camera", "microphone", "files")
 UNAVAILABLE = ("location", "contacts")  # reported as requested, never grantable
 PERMISSION_GROUPS = {
     "INTERNET": "network",
     "CAMERA": "camera",
-    "RECORD_AUDIO": "audio",
+    "RECORD_AUDIO": "microphone",
     "READ_EXTERNAL_STORAGE": "files",
     "WRITE_EXTERNAL_STORAGE": "files",
     "MANAGE_EXTERNAL_STORAGE": "files",
@@ -77,18 +78,28 @@ def requested_groups(permissions):
 
 
 def parse_groups(values):
-    """['network,camera', 'audio'] -> ['network', 'camera', 'audio'] (order kept, no duplicates, names checked)."""
+    """['network,camera', 'microphone'] -> ['network', 'camera', 'microphone'] (order kept, no duplicates,
+    names checked). `audio` is accepted as an old name for `microphone` (back-compat)."""
     groups = []
     for value in values or []:
         for g in value.split(","):
             g = g.strip().lower()
             if not g:
                 continue
+            if g == "audio":
+                g = "microphone"
             if g not in GRANTABLE + UNAVAILABLE:
                 raise ReviveError("unknown group '%s' (groups: %s)" % (g, ", ".join(GRANTABLE)))
             if g not in groups:
                 groups.append(g)
     return groups
+
+
+def config_groups(config):
+    """The granted groups stored in an app.json, in GRANTABLE order. An old file may say `audio`: that is
+    `microphone` (it is written back as `microphone` the next time the config is saved)."""
+    stored = {"microphone" if g == "audio" else g for g in config.get("groups", [])}
+    return [g for g in GRANTABLE if g in stored]
 
 
 def check_grantable(group, requested):
@@ -111,6 +122,10 @@ def sandbox_env(environ, home, runtime_dir):
         "XDG_RUNTIME_DIR": runtime_dir,
         "WAYLAND_DISPLAY": environ.get("WAYLAND_DISPLAY") or "wayland-0",
         "DBUS_SESSION_BUS_ADDRESS": "unix:path=%s/bus" % runtime_dir,
+        # Sound always works (see build_bwrap_argv): point SDL2 (ATL's audio backend) at the
+        # bound pulse/native socket, playback-only unless `microphone` was granted.
+        "SDL_AUDIODRIVER": "pulseaudio",
+        "PULSE_SERVER": "unix:%s/pulse/native" % runtime_dir,
     }
     for key in sorted(environ):
         if key == "LANG" or key.startswith("LC_"):
@@ -126,7 +141,7 @@ def build_bwrap_argv(apk, atl_data, cache, home, runtime_dir, proxy_socket, grou
     """The complete bwrap command line. All paths are POSIX strings; `exists` and `glob_fn` look at the host
     and can be replaced, so this runs without bwrap and without a phone."""
     environ = os.environ if environ is None else environ
-    groups = set(groups)
+    groups = {"microphone" if g == "audio" else g for g in groups}  # `audio`: the old name of `microphone`
     env = sandbox_env(environ, home, runtime_dir)
     display = env["WAYLAND_DISPLAY"]
     wayland = display if display.startswith("/") else "%s/%s" % (runtime_dir, display)  # libwayland allows both
@@ -154,11 +169,18 @@ def build_bwrap_argv(apk, atl_data, cache, home, runtime_dir, proxy_socket, grou
         for pattern in ("/dev/video*", "/dev/media*"):
             for dev in sorted(glob_fn(pattern)):
                 argv += ["--dev-bind", dev, dev]
-    if "audio" in groups:
-        for sock in ("pipewire-0", "pulse/native"):
-            path = "%s/%s" % (runtime_dir, sock)
-            if exists(path):
-                argv += ["--ro-bind", path, path]
+    # Every sandbox gets sound (Android lets any app play audio); only the
+    # `microphone` grant gives the real PulseAudio socket (and thus the mic).
+    # pipewire-0 (the native protocol) is never bound: it has no equivalent
+    # restriction. See rootfs/etc/{pipewire,wireplumber}/*.conf.d/60-revive-sandbox.conf.
+    pulse_native = "%s/pulse/native" % runtime_dir
+    if "microphone" in groups:
+        if exists(pulse_native):
+            argv += ["--ro-bind", pulse_native, pulse_native]
+    else:
+        playback = "%s/pulse/revive-playback" % runtime_dir
+        if exists(playback):
+            argv += ["--ro-bind", playback, pulse_native]
     if "files" in groups:
         for folder in HOME_FOLDERS:
             path = "%s/%s" % (home, folder)
@@ -377,11 +399,13 @@ def cmd_permissions(package, action=None, group=None, home=None, out=print):
     p = app_paths(home or home_dir(), package)
     config = load_config(p, package)
     grantable, unavailable = requested_groups(config.get("permissions", []))
-    granted = [g for g in GRANTABLE if g in config.get("groups", [])]
+    granted = config_groups(config)
     if action:
         if not group:
             raise ReviveError("%s needs a group (%s)" % (action, ", ".join(GRANTABLE)))
         group = group.strip().lower()
+        if group == "audio":
+            group = "microphone"
         if action == "grant":
             check_grantable(group, grantable)
             if group not in granted:
@@ -428,7 +452,7 @@ def cmd_run(package, environ=None):
     p.atl_data.mkdir(parents=True, exist_ok=True)
     proxy_socket = "%s/revive-android-%s.bus" % (runtime, package)
     host_bus = environ.get("DBUS_SESSION_BUS_ADDRESS") or "unix:path=%s/bus" % runtime
-    groups = [g for g in config.get("groups", []) if g in GRANTABLE]
+    groups = config_groups(config)
     bwrap = build_bwrap_argv(str(p.apk), str(p.atl_data), str(p.cache), home, runtime, proxy_socket, groups,
                              config.get("sdk_int"), environ)
     if os.path.exists(proxy_socket):

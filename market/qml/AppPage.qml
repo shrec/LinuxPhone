@@ -55,7 +55,8 @@ Page {
         switch (g) {
         case "network": return qsTr("Network")
         case "camera": return qsTr("Camera")
-        case "audio": return qsTr("Sound and microphone")
+        case "microphone":
+        case "audio": return qsTr("Microphone")  // `audio` is the old name of `microphone`
         case "files": return qsTr("Files")
         }
         return g
@@ -365,6 +366,12 @@ Page {
                     Label {
                         text: qsTr("Permissions")
                         font.pixelSize: 18
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        text: qsTr("Apps can always play sound. Only the microphone permission lets an app record.")
+                        color: Colors.muted
+                        wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
                     Repeater {

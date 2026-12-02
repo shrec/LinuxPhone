@@ -598,9 +598,11 @@ What it shows:
 - **Install**: the Install button runs `revive-market install APP --author HEX` with no grants and shows the
   command's output line by line while it runs; the page says that the app runs in a sandbox.
 - **Permissions**: **granted after the install**, not before. When the install has succeeded the app asks
-  `revive-android permissions PACKAGE` and shows one switch per requested group (network, camera, sound and
-  microphone, files); each switch runs `revive-android permissions PACKAGE grant|revoke GROUP`. Location and
-  contacts are not available in the sandbox and are only reported.
+  `revive-android permissions PACKAGE` and shows one switch per requested group (network, camera, microphone,
+  files; `audio`, the old name of `microphone`, is read as the same group); each switch runs
+  `revive-android permissions PACKAGE grant|revoke GROUP`. Location and contacts are not available in the
+  sandbox and are only reported. Apps can always play sound; only `microphone` lets them record, and the
+  page says so.
 
 The install state (running, finished, its log, the permission lists) belongs to one app: the backend keeps the
 app id and package (`installAppId`, `installPackage`) of the install and the app page shows the log and the

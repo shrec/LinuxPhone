@@ -177,12 +177,13 @@ QVariantMap MarketBackend::parseDetail(const QByteArray &fetchJson, const QByteA
 
 static QStringList splitGroups(const QString &values)
 {
-    static const QStringList known{QStringLiteral("network"), QStringLiteral("camera"), QStringLiteral("audio"),
+    static const QStringList known{QStringLiteral("network"), QStringLiteral("camera"), QStringLiteral("microphone"),
                                    QStringLiteral("files"),   QStringLiteral("location"), QStringLiteral("contacts")};
     QStringList out;
     const QStringList parts = values.split(QLatin1Char(','), Qt::SkipEmptyParts);
     for (const QString &p : parts) {
-        const QString g = p.trimmed().toLower();
+        QString g = p.trimmed().toLower();
+        if (g == QLatin1String("audio")) g = QStringLiteral("microphone");  // the old name of `microphone`
         if (known.contains(g) && !out.contains(g)) out << g;  // "none" and "nothing that needs a grant" fall out
     }
     return out;
@@ -198,7 +199,7 @@ bool MarketBackend::parsePermissions(const QString &text, QStringList *requested
                                      QStringList *unavailable)
 {
     static const QStringList grantable{QStringLiteral("network"), QStringLiteral("camera"),
-                                       QStringLiteral("audio"), QStringLiteral("files")};
+                                       QStringLiteral("microphone"), QStringLiteral("files")};
     requested->clear();
     granted->clear();
     unavailable->clear();
