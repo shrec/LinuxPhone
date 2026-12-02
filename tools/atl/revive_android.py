@@ -343,8 +343,13 @@ def cmd_install(apk, grant=(), sdk_int=None, home=None, out=print):
     save_config(p, {"package": package, "label": label, "permissions": info["permissions"],
                     "groups": groups, "sdk_int": sdk_int})
     p.desktop.parent.mkdir(parents=True, exist_ok=True)
-    with open(p.desktop, "w", encoding="utf-8", newline="\n") as f:
+    # Write a temporary file and rename it over the entry: the launcher watches the folder, and a rename is a
+    # folder change it sees (rewriting the file in place is not; measured on the phone), and it never reads
+    # a half-written entry.
+    tmp = p.desktop.with_name("." + p.desktop.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(desktop_entry(package, label, icon))
+    os.replace(tmp, p.desktop)
     out("Installed %s (%s)" % (package, label or "no label"))
     out_groups(out, grantable, unavailable, groups)
     return package
