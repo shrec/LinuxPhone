@@ -64,6 +64,10 @@ add_test(NAME notifications COMMAND tst_notifications)
 qt_add_executable(tst_appmodel tests/tst_appmodel.cpp src/appmodel.cpp src/appmodel.h)
 target_link_libraries(tst_appmodel PRIVATE revive_core Qt6::QmlIntegration Qt6::Test)
 add_test(NAME appmodel COMMAND tst_appmodel)
+# AndroidApps runs revive-android with QProcess and parses its output; Core only at runtime, like AppModel.
+qt_add_executable(tst_androidapps tests/tst_androidapps.cpp src/androidapps.cpp src/androidapps.h)
+target_link_libraries(tst_androidapps PRIVATE revive_core Qt6::QmlIntegration Qt6::Test)
+add_test(NAME androidapps COMMAND tst_androidapps)
 # LockPin is a QML singleton but needs only Core at runtime. PBKDF2 runs on OpenSSL where there is one
 # (Linux: ~0.2 s on the phone, against seconds for the portable code) and on QMessageAuthenticationCode
 # elsewhere (Windows host tests); revive_lockpin_crypto carries the choice for the shell and the test.
@@ -87,6 +91,7 @@ qt_add_executable(tst_bluetooth tests/tst_bluetooth.cpp system/bluetoothservice.
 target_link_libraries(tst_bluetooth PRIVATE revive_system_linux Qt6::QmlIntegration Qt6::Test)
 add_test(NAME bluetooth COMMAND tst_bluetooth)
 qt_add_executable(revive-shell src/main.cpp src/appmodel.cpp src/appmodel.h src/iconprovider.h
+    src/androidapps.cpp src/androidapps.h
     src/toplevelmodel.cpp src/toplevelmodel.h
     src/thememodel.cpp src/thememodel.h src/languagemodel.cpp src/languagemodel.h src/osk.cpp src/osk.h
     src/lockpin.cpp src/lockpin.h)
@@ -99,6 +104,7 @@ qt_add_qml_module(revive-shell
     # Settings window and its pages; each file is a type of Revive.Shell by its file name
     qml/Settings.qml qml/settings/SettingsButton.qml qml/settings/SettingsSlider.qml
     qml/settings/WifiPage.qml qml/settings/BluetoothPage.qml qml/settings/DisplayPage.qml qml/settings/SoundPage.qml
+    qml/settings/AppsPage.qml qml/settings/AppDetailPage.qml
     qml/settings/LockPage.qml qml/settings/LanguagePage.qml qml/settings/SystemPage.qml)
 # Translations: the .qm files are embedded under :/i18n (LanguageModel lists them).
 qt_add_translations(revive-shell TS_FILES i18n/revive-shell_ka.ts)
@@ -117,7 +123,7 @@ if(WIN32)
   get_filename_component(_cxx_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
   # Some Windows machines carry other MinGW runtime DLLs in System32, which Windows loads before
   # PATH. Put the matching runtime and Qt DLLs next to the test exe, which is searched first.
-  foreach(_t tst_desktopentry tst_status tst_wifi tst_cellular tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile tst_orientation tst_autobrightness tst_iio tst_notifications tst_appmodel tst_lockpin)
+  foreach(_t tst_desktopentry tst_status tst_wifi tst_cellular tst_backlight tst_volume tst_theme tst_sysstats tst_deviceprofile tst_orientation tst_autobrightness tst_iio tst_notifications tst_appmodel tst_androidapps tst_lockpin)
     add_custom_command(TARGET ${_t} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:Qt6::Core> $<TARGET_FILE:Qt6::Gui> $<TARGET_FILE:Qt6::Test>

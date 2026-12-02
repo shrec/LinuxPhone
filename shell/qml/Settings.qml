@@ -14,8 +14,12 @@ Item {
     property bool active: false
     // The phone is locked: Settings is closed by Main.qml then; this also keeps the PIN page from loading.
     property bool locked: false
-    // The open page: "" (the list), "wifi", "bluetooth", "display", "sound", "lock", "language" or "system".
+    // The open page: "" (the list), "wifi", "bluetooth", "display", "sound", "apps", "lock", "language" or "system".
     property string page: ""
+    // Settings > Apps: the app whose page is open (launcher app id), "" for the list of apps. A page change
+    // goes back to the list; the back control goes from the app to the list first.
+    property string appId: ""
+    onPageChanged: appId = ""
 
     signal closeRequested()
     signal dashboardRequested()  // Settings > System: open the system dashboard
@@ -71,7 +75,7 @@ Item {
     onActiveChanged: if (!active) { page = ""; btAnswer(false) }
     onLockedChanged: if (locked) { page = ""; btAnswer(false) }
 
-    readonly property var sectionIds: ["wifi", "bluetooth", "display", "sound", "lock", "language", "system"]
+    readonly property var sectionIds: ["wifi", "bluetooth", "display", "sound", "apps", "lock", "language", "system"]
 
     function title(section) {
         switch (section) {
@@ -79,6 +83,7 @@ Item {
         case "bluetooth": return qsTr("Bluetooth")
         case "display": return qsTr("Display")
         case "sound": return qsTr("Sound")
+        case "apps": return qsTr("Apps")
         case "lock": return qsTr("Lock screen")
         case "language": return qsTr("Language")
         case "system": return qsTr("System")
@@ -103,6 +108,8 @@ Item {
             return Display.available ? Display.percent + "%" : qsTr("unavailable")
         case "sound":
             return Math.max(0, Math.min(100, Audio.volume)) + "%"
+        case "apps":
+            return qsTr("%1 apps").arg(AppModel.count)
         case "lock":
             return LockPin.hasPin ? qsTr("PIN is set") : qsTr("no PIN set")
         case "language":
@@ -112,7 +119,9 @@ Item {
     }
 
     function back() {
-        if (page !== "")
+        if (page === "apps" && appId !== "")
+            appId = ""  // from an app back to the list of apps
+        else if (page !== "")
             page = ""
         else
             closeRequested()
@@ -146,7 +155,9 @@ Item {
         }
         Text {
             anchors.centerIn: parent
-            text: root.page === "" ? qsTr("Settings") : root.title(root.page)
+            text: root.page === "" ? qsTr("Settings")
+                : root.page === "apps" && root.appId !== "" ? (AppModel.entryFor(root.appId).name || root.appId)
+                : root.title(root.page)
             color: Theme.text
             font { family: Theme.mono; pixelSize: 16; bold: true }
         }
@@ -210,6 +221,7 @@ Item {
             : root.page === "bluetooth" ? bluetoothPage
             : root.page === "display" ? displayPage
             : root.page === "sound" ? soundPage
+            : root.page === "apps" ? appsPage
             : root.page === "lock" ? lockPage
             : root.page === "language" ? languagePage
             : root.page === "system" ? systemPage
@@ -220,6 +232,7 @@ Item {
     Component { id: bluetoothPage; BluetoothPage {} }
     Component { id: displayPage; DisplayPage {} }
     Component { id: soundPage; SoundPage {} }
+    Component { id: appsPage; AppsPage { appId: root.appId; onAppRequested: (selected) => root.appId = selected } }
     Component { id: lockPage; LockPage { locked: root.locked } }
     Component { id: languagePage; LanguagePage {} }
     Component { id: systemPage; SystemPage { onDashboardRequested: root.dashboardRequested() } }

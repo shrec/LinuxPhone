@@ -416,6 +416,14 @@
         <translation>ხმა</translation>
     </message>
     <message>
+        <source>Apps</source>
+        <translation>აპები</translation>
+    </message>
+    <message>
+        <source>%1 apps</source>
+        <translation>%1 აპი</translation>
+    </message>
+    <message>
         <source>Lock screen</source>
         <translation>ეკრანის დაბლოკვა</translation>
     </message>
@@ -758,6 +766,111 @@
     <message>
         <source>vol</source>
         <translation>ხმა</translation>
+    </message>
+</context>
+<context>
+    <name>AppsPage</name>
+    <message>
+        <source>Android</source>
+        <translation>Android</translation>
+    </message>
+    <message>
+        <source>no apps installed</source>
+        <translation>აპები დაყენებული არ არის</translation>
+    </message>
+</context>
+<context>
+    <name>AppDetailPage</name>
+    <message>
+        <source>Network</source>
+        <translation>ქსელი</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <translation>კამერა</translation>
+    </message>
+    <message>
+        <source>Microphone</source>
+        <translation>მიკროფონი</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>ფაილები</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>მდებარეობა</translation>
+    </message>
+    <message>
+        <source>Contacts</source>
+        <translation>კონტაქტები</translation>
+    </message>
+    <message>
+        <source>installed with Debian (apt)</source>
+        <translation>დაყენებულია Debian-ით (apt)</translation>
+    </message>
+    <message>
+        <source>Permissions</source>
+        <translation>ნებართვები</translation>
+    </message>
+    <message>
+        <source>loading...</source>
+        <translation>იტვირთება...</translation>
+    </message>
+    <message>
+        <source>This app asks for nothing that needs a grant.</source>
+        <translation>ეს აპი არაფერს ითხოვს, რისთვისაც ნებართვაა საჭირო.</translation>
+    </message>
+    <message>
+        <source>not available</source>
+        <translation>მიუწვდომელია</translation>
+    </message>
+    <message>
+        <source>A change takes effect the next time the app starts.</source>
+        <translation>ცვლილება ძალაში შევა აპის შემდეგი გაშვებისას.</translation>
+    </message>
+    <message>
+        <source>Tap again to remove</source>
+        <translation>შეეხეთ ხელახლა წასაშლელად</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>წაშლა</translation>
+    </message>
+</context>
+<context>
+    <name>AndroidApps</name>
+    <message>
+        <source>revive-android failed (exit code %1)</source>
+        <translation>revive-android ვერ შესრულდა (კოდი %1)</translation>
+    </message>
+    <message>
+        <source>Not a valid Android package name: %1</source>
+        <translation>არასწორი Android პაკეტის სახელი: %1</translation>
+    </message>
+    <message>
+        <source>Cannot grant %1 to %2</source>
+        <translation>%1-ის მინიჭება %2-ისთვის შეუძლებელია</translation>
+    </message>
+    <message>
+        <source>Cannot revoke %1 from %2</source>
+        <translation>%1-ის ჩამორთმევა %2-ისგან შეუძლებელია</translation>
+    </message>
+    <message>
+        <source>Cannot start %1: %2</source>
+        <translation>%1-ის გაშვება შეუძლებელია: %2</translation>
+    </message>
+    <message>
+        <source>revive-android did not answer in time</source>
+        <translation>revive-android-მა დროულად არ უპასუხა</translation>
+    </message>
+    <message>
+        <source>revive-android stopped unexpectedly</source>
+        <translation>revive-android მოულოდნელად გაჩერდა</translation>
+    </message>
+    <message>
+        <source>revive-android answered with something that is not a permission list</source>
+        <translation>revive-android-მა უპასუხა ისე, რომ ეს ნებართვების სია არ არის</translation>
     </message>
 </context>
 </TS>
