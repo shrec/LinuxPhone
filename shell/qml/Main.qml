@@ -20,7 +20,7 @@ QtObject {
     // the next text-input focus.
     onHomeChanged: if (home) { Osk.hide(); dashboardOpen = false }
     // Locked = the lock screen (LockScreen.qml) covers everything below the status bar. The phone boots
-    // locked and locks whenever the screen turns off; a swipe up unlocks (no PIN yet).
+    // locked and locks whenever the screen turns off; a swipe up unlocks, or asks for the PIN when one is set.
     property bool locked: true
     // The keyboard may still be up in the app behind the lock screen: hide it when locking. It comes back
     // on the next text-input focus.
@@ -188,13 +188,18 @@ QtObject {
     }
 
     // The last app window closed: nothing left to show but the launcher.
-    // A new window appeared (incoming call, app started over SSH): leave home so it isn't hidden, and
-    // unlock so a call can be answered.
-    // ponytail: with a PIN this must become "show the call above the lock screen", not an unlock.
+    // A new window appeared (incoming call, app started over SSH): leave home so it isn't hidden. Without
+    // a PIN it also unlocks, so a call can be answered. With a PIN it must not: any app or notification
+    // action could otherwise skip the PIN. The window then opens behind the lock screen (an overlay).
     property Connections toplevels: Connections {
         target: ToplevelModel
         function onRowsRemoved() { if (ToplevelModel.rowCount() === 0) root.home = true }
-        function onRowsInserted() { root.dashboardOpen = false; root.home = false; root.locked = false }
+        function onRowsInserted() {
+            root.dashboardOpen = false
+            root.home = false
+            if (!LockPin.hasPin)
+                root.locked = false
+        }
     }
 
     // Screen off: a black full-screen overlay that only swallows touches, so taps on a dark screen

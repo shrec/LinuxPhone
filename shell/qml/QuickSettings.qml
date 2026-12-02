@@ -33,6 +33,113 @@ Item {
     // Which power button waits for its confirming second tap: "", "reboot" or "poweroff". Resets after 3 s.
     property string armed: ""
 
+    // Screen lock PIN row: what is being done ("", "set", "change" or "remove"), which PIN is asked
+    // for ("current", "new" or "confirm"), the PINs typed so far and the last error.
+    property string pinMode: ""
+    property string pinStep: "current"
+    property string pinCurrent: ""
+    property string pinNew: ""
+    property string pinError: ""
+    property string pinPending: ""   // the current PIN typed, until LockPin has judged it
+    property string pinWaiting: ""   // "", "verify", "clear" or "set": an answer is awaited
+    readonly property string pinStatus: pinWaiting !== "" ? qsTr("Checking...")
+        : LockPin.lockoutSeconds > 0
+        ? qsTr("Locked, try again in %1 s").arg(LockPin.lockoutSeconds) : pinError
+    onLockedChanged: if (locked) pinCancel()
+
+    function pinStart(mode) {
+        pinCancel()
+        pinMode = mode
+        pinStep = mode === "set" ? "new" : "current"
+        pinInput.forceActiveFocus()
+    }
+
+    // Back to idle; the typed PINs are dropped.
+    function pinCancel() {
+        pinMode = ""
+        pinStep = "current"
+        pinCurrent = ""
+        pinNew = ""
+        pinPending = ""
+        pinWaiting = ""  // an answer still on its way is dropped
+        pinError = ""
+        pinInput.text = ""
+    }
+
+    // The PIN checks run on a worker thread (LockPin.*Async): pinWaiting says which answer is awaited
+    // ("verify", "clear" or "set"), and the form takes no further entry until it arrives.
+    function pinSubmit() {
+        if (pinMode === "" || pinWaiting !== "" || LockPin.busy)
+            return
+        const typed = pinInput.text
+        pinInput.text = ""
+        pinError = ""
+        if (pinStep === "current") {
+            // An empty or malformed entry never reaches LockPin: it would be no real try.
+            if (!LockPin.validPin(typed)) {
+                pinError = qsTr("4-8 digits")
+                return
+            }
+            pinPending = typed
+            if (pinMode === "remove") {
+                pinWaiting = "clear"
+                LockPin.clearPinAsync(typed)
+            } else {
+                pinWaiting = "verify"
+                LockPin.verifyAsync(typed)
+            }
+        } else if (pinStep === "new") {
+            if (!LockPin.validPin(typed)) {
+                pinError = qsTr("4-8 digits")
+                return
+            }
+            pinNew = typed
+            pinStep = "confirm"
+        } else if (typed !== pinNew) {
+            pinNew = ""
+            pinStep = "new"
+            pinError = qsTr("PINs differ")
+        } else {
+            pinWaiting = "set"
+            LockPin.setPinAsync(pinCurrent, pinNew)
+        }
+    }
+
+    Connections {
+        target: LockPin
+        function onVerified(ok) {
+            if (shade.pinWaiting !== "verify")
+                return
+            shade.pinWaiting = ""
+            if (ok) {
+                shade.pinCurrent = shade.pinPending
+                shade.pinStep = "new"
+            } else {
+                shade.pinError = qsTr("Wrong PIN")
+            }
+            shade.pinPending = ""
+        }
+        function onPinCleared(ok) {
+            if (shade.pinWaiting !== "clear")
+                return
+            shade.pinWaiting = ""
+            shade.pinPending = ""
+            if (ok)
+                shade.pinCancel()
+            else
+                shade.pinError = qsTr("Wrong PIN")
+        }
+        function onPinSet(ok) {
+            if (shade.pinWaiting !== "set")
+                return
+            shade.pinWaiting = ""
+            if (ok)
+                shade.pinCancel()
+            else
+                shade.pinError = qsTr("Could not save PIN")
+        }
+    }
+
     Binding { target: Wifi; property: "active"; value: shade.open }
 
     // The text of the read-only "mobile" line: operator and tech when registered, otherwise why not.
@@ -60,6 +167,7 @@ Item {
             askPath = ""
             passText = ""
             armed = ""
+            pinCancel()
             Power.clearError()
         }
     }
@@ -146,8 +254,8 @@ Item {
             Item {
                 id: content
                 width: body.width
-                height: notifBox.height + tilesBox.height + brightnessRow.height + volumeRow.height + chipRow.height + scanRow.height + info.height
-                        + list.height + powerBox.height
+                height: notifBox.height + tilesBox.height + brightnessRow.height + volumeRow.height + chipRow.height + pinRow.height
+                        + scanRow.height + info.height + list.height + powerBox.height
 
         // Notifications (the Notifications singleton), newest first, above the tiles; the section is
         // hidden while there are none. Tap = the notification's default action (not on the lock screen:
@@ -555,10 +663,133 @@ Item {
             }
         }
 
+        // Screen lock PIN: set, change or remove. A PIN that is set must be typed first (change, remove);
+        // the checks go through LockPin, so they count towards its lockout. Not offered while the phone is
+        // locked (the shade can be pulled down over the lock screen), or the PIN could be changed without it.
+        Item {
+            id: pinRow
+            anchors { top: chipRow.bottom; left: parent.left; right: parent.right }
+            visible: !shade.locked
+            height: visible ? pinHead.height + pinForm.height : 0
+
+            Item {
+                id: pinHead
+                anchors { top: parent.top; left: parent.left; right: parent.right }
+                height: 44
+
+                Text {
+                    anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+                    text: qsTr("Screen lock PIN"); color: Theme.accent
+                    font { family: Theme.mono; pixelSize: 14; bold: true }
+                }
+
+                Row {
+                    anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    spacing: 8
+                    Repeater {
+                        model: LockPin.hasPin ? ["change", "remove"] : ["set"]
+                        delegate: Rectangle {
+                            id: pinChip
+                            required property string modelData
+                            readonly property bool current: shade.pinMode === modelData
+                            width: pinChipLabel.width + 24; height: 32
+                            color: current ? Theme.accent : "transparent"
+                            border { width: 1; color: Theme.accent }
+                            Text {
+                                id: pinChipLabel
+                                anchors.centerIn: parent
+                                text: pinChip.modelData === "set" ? qsTr("set")
+                                    : pinChip.modelData === "change" ? qsTr("change")
+                                    : qsTr("remove")
+                                color: pinChip.current ? Theme.background : Theme.accent
+                                font { family: Theme.mono; pixelSize: 13 }
+                            }
+                            TapHandler { onTapped: shade.pinStart(pinChip.modelData) }
+                        }
+                    }
+                }
+            }
+
+            Item {
+                id: pinForm
+                anchors { top: pinHead.bottom; left: parent.left; right: parent.right }
+                visible: shade.pinMode !== ""
+                height: visible ? 124 : 0
+
+                Text {
+                    id: pinPrompt
+                    anchors { top: parent.top; left: parent.left; leftMargin: 12 }
+                    text: shade.pinStep === "current" ? qsTr("current PIN")
+                        : shade.pinStep === "new" ? qsTr("new PIN, 4-8 digits")
+                        : qsTr("repeat new PIN")
+                    color: Theme.dim
+                    font { family: Theme.mono; pixelSize: 12 }
+                }
+
+                Rectangle {
+                    id: pinField
+                    anchors { top: pinPrompt.bottom; topMargin: 4; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 }
+                    height: 36
+                    color: Theme.background
+                    border { width: 1; color: Theme.dim }
+                    TextInput {
+                        id: pinInput
+                        anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                        verticalAlignment: TextInput.AlignVCenter
+                        echoMode: TextInput.Password
+                        maximumLength: 8
+                        validator: RegularExpressionValidator { regularExpression: /[0-9]*/ }
+                        inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                        color: Theme.text
+                        selectionColor: Theme.accent
+                        clip: true
+                        font { family: Theme.mono; pixelSize: 14 }
+                        onAccepted: shade.pinSubmit()
+                    }
+                }
+
+                Row {
+                    id: pinButtons
+                    anchors { top: pinField.bottom; topMargin: 8; left: parent.left; leftMargin: 12 }
+                    spacing: 10
+                    Rectangle {
+                        width: 96; height: 32
+                        color: "transparent"
+                        border { width: 1; color: Theme.accent }
+                        Text {
+                            anchors.centerIn: parent
+                            text: qsTr("OK"); color: Theme.accent
+                            font { family: Theme.mono; pixelSize: 13 }
+                        }
+                        TapHandler { onTapped: shade.pinSubmit() }
+                    }
+                    Rectangle {
+                        width: 96; height: 32
+                        color: "transparent"
+                        border { width: 1; color: Theme.dim }
+                        Text {
+                            anchors.centerIn: parent
+                            text: qsTr("Cancel"); color: Theme.text
+                            font { family: Theme.mono; pixelSize: 13 }
+                        }
+                        TapHandler { onTapped: shade.pinCancel() }
+                    }
+                }
+
+                Text {
+                    anchors { top: pinButtons.bottom; topMargin: 6; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 }
+                    elide: Text.ElideRight
+                    text: shade.pinStatus
+                    color: Theme.accent
+                    font { family: Theme.mono; pixelSize: 12 }
+                }
+            }
+        }
+
         // Scan row.
         Item {
             id: scanRow
-            anchors { top: chipRow.bottom; left: parent.left; right: parent.right }
+            anchors { top: pinRow.bottom; left: parent.left; right: parent.right }
             height: 44
 
             Text {

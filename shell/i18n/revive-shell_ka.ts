@@ -436,6 +436,62 @@
         <source>clear all</source>
         <translation>ყველას გასუფთავება</translation>
     </message>
+    <message>
+        <source>Screen lock PIN</source>
+        <translation>ეკრანის დაბლოკვის PIN</translation>
+    </message>
+    <message>
+        <source>set</source>
+        <translation>დაყენება</translation>
+    </message>
+    <message>
+        <source>change</source>
+        <translation>შეცვლა</translation>
+    </message>
+    <message>
+        <source>remove</source>
+        <translation>წაშლა</translation>
+    </message>
+    <message>
+        <source>current PIN</source>
+        <translation>მიმდინარე PIN</translation>
+    </message>
+    <message>
+        <source>new PIN, 4-8 digits</source>
+        <translation>ახალი PIN, 4-8 ციფრი</translation>
+    </message>
+    <message>
+        <source>repeat new PIN</source>
+        <translation>გაიმეორეთ ახალი PIN</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>კარგი</translation>
+    </message>
+    <message>
+        <source>Wrong PIN</source>
+        <translation>არასწორი PIN</translation>
+    </message>
+    <message>
+        <source>4-8 digits</source>
+        <translation>4-8 ციფრი</translation>
+    </message>
+    <message>
+        <source>PINs differ</source>
+        <translation>PIN-ები არ ემთხვევა</translation>
+    </message>
+    <message>
+        <source>Could not save PIN</source>
+        <translation>PIN-ის შენახვა ვერ მოხერხდა</translation>
+    </message>
+    <message>
+        <source>Locked, try again in %1 s</source>
+        <translation>დაბლოკილია, სცადეთ %1 წმ-ში</translation>
+    </message>
+    <message>
+        <source>Checking...</source>
+        <translation>მოწმდება...</translation>
+    </message>
 </context>
 <context>
     <name>LockScreen</name>
@@ -446,6 +502,30 @@
     <message>
         <source>Swipe up to unlock</source>
         <translation>გადაფურცლეთ ზემოთ განსაბლოკად</translation>
+    </message>
+    <message>
+        <source>Swipe up to enter PIN</source>
+        <translation>გადაფურცლეთ ზემოთ PIN-ის შესაყვანად</translation>
+    </message>
+    <message>
+        <source>Try again in %1</source>
+        <translation>სცადეთ ხელახლა: %1</translation>
+    </message>
+    <message>
+        <source>Wrong PIN</source>
+        <translation>არასწორი PIN</translation>
+    </message>
+    <message>
+        <source>Enter PIN</source>
+        <translation>შეიყვანეთ PIN</translation>
+    </message>
+    <message>
+        <source>Checking...</source>
+        <translation>მოწმდება...</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>კარგი</translation>
     </message>
 </context>
 <context>

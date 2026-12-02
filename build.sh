@@ -232,7 +232,7 @@ fi
 cp /etc/resolv.conf "$B/etc/resolv.conf"
 mount -t proc proc "$B/proc"; trap 'umount "$B/proc" 2>/dev/null || true' EXIT
 chroot "$B" sh -ec 'apt-get -q update && apt-get -qy dist-upgrade >/dev/null
-  apt-get -qy install libudev-dev libqrtr-dev qt6-l10n-tools qt6-tools-dev libtinyalsa-dev libdbus-1-dev >/dev/null'  # same Qt as the rootfs; the install also covers cached chroots
+  apt-get -qy install libudev-dev libqrtr-dev qt6-l10n-tools qt6-tools-dev libtinyalsa-dev libdbus-1-dev libssl-dev >/dev/null'  # same Qt as the rootfs; the install also covers cached chroots
 rm -rf "$B/src" "$B/out"; cp -r "$SRC/shell" "$B/src"
 chroot "$B" sh -ec 'cmake -S /src -B /src/build -DCMAKE_BUILD_TYPE=Release >/dev/null
   cmake --build /src/build -j"$(nproc)"
