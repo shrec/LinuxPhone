@@ -52,6 +52,82 @@ android-translation-layer --install app.apk                         # add a laun
 - The first start of an APK took about 45-70 seconds in the tests (dex2oat compiles the app's code).
 - The app gets a GTK window with a header bar that has back and close buttons.
 
+`android-translation-layer app.apk` as above runs the app as an ordinary process with all of your access:
+every file in your home folder, the network, the camera and the whole D-Bus session bus. To give an app only
+what you allow, install it with `revive-android` instead.
+
+## Install and run an app in a sandbox (revive-android)
+
+`revive-android` is part of the `android` bundle (`/usr/bin/revive-android`, Python 3). It installs an APK
+and starts it with `android-translation-layer` inside [bubblewrap](https://github.com/containers/bubblewrap),
+so the app only sees what you granted.
+
+```sh
+revive-android install app.apk                           # no grants: no network, no camera, no files
+revive-android install app.apk --grant network,files     # grant groups at install time
+revive-android install app.apk --sdk-int 24              # the SDK_INT the app sees (see "Try an APK")
+revive-android permissions org.example.app               # show what the app requests and what is granted
+revive-android permissions org.example.app grant camera  # change a grant (takes effect at the next start)
+revive-android permissions org.example.app revoke network
+revive-android run org.example.app                       # start it from a terminal
+revive-android remove org.example.app                    # remove the app, its launcher entry and its data
+```
+
+- `install` reads the manifest, copies the APK to `~/.local/share/revive-android/<package>/<package>.apk`
+  (ATL names its data directory after the APK file name, and it aborts on a very short APK path, so the file
+  keeps this name and path), stores the grants there, and adds a launcher entry
+  (`~/.local/share/applications/revive-android-<package>.desktop`, `Exec=revive-android run <package>`) named
+  after the app's label, or its package name when the label is a resource reference. It prints the groups the
+  app requests and the ones that were granted. Installing again replaces the grants with the ones you pass.
+- `run` starts a filtered `xdg-dbus-proxy`, runs the app in bubblewrap, and stops the proxy when the app exits.
+  Run it from the same session that has `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and a session bus; the launcher
+  entry does.
+- `remove` deletes `~/.local/share/revive-android/<package>`, the launcher entry and the ATL data directory
+  `~/.local/share/android_translation_layer/<package>.apk_`.
+
+### Permission groups
+
+Android permissions map to groups. You can only grant a group the app requests in its manifest.
+
+| Group | Android permissions | What the grant gives |
+|---|---|---|
+| `network` | `INTERNET` | network access (`--share-net`); without it the app has no network at all |
+| `camera` | `CAMERA` | the `/dev/video*` and `/dev/media*` devices |
+| `audio` | `RECORD_AUDIO` | the PipeWire and PulseAudio sockets in `$XDG_RUNTIME_DIR` |
+| `files` | `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `MANAGE_EXTERNAL_STORAGE`, `READ_MEDIA_*` | `~/Documents`, `~/Downloads`, `~/Music`, `~/Pictures` and `~/Videos` (those that exist), read and write |
+
+Location (`ACCESS_*_LOCATION`) and contacts (`READ_CONTACTS`, `WRITE_CONTACTS`) permissions are reported as
+requested, but there is no group to grant: the sandbox has no location service and no contacts access, so the
+app never gets them. Notifications are always allowed.
+
+### What the sandbox is, and what is not isolated yet
+
+Always: a new namespace for everything (`--unshare-all`; the process dies with its parent), a cleared
+environment (only `HOME`, `PATH`, `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, the proxied `DBUS_SESSION_BUS_ADDRESS`,
+`LANG`/`LC_*`, and `GSK_RENDERER`/`FD_MESA_DEBUG` when set), `/usr` and `/etc` read-only, an empty `/tmp` and
+`/home`, the app's own data directory, the Wayland socket, and a private cache per app
+(`~/.local/share/revive-android/<package>/cache`, bound at `~/.cache`; it keeps ART's compiled code, without it
+the app is recompiled on every start, 13 s for the flower finder, and apps do not share compiled code).
+The real D-Bus session bus is never bound: the app only reaches a proxy that allows the
+`org.freedesktop.Notifications` service and the `org.freedesktop.portal.Settings` calls on
+`org.freedesktop.portal.Desktop`; the contacts, the keyring and every other service are unreachable.
+
+Not isolated yet:
+
+- **`audio` is sound and microphone.** The PipeWire and PulseAudio sockets cannot tell playback from
+  recording, so granting `audio` also lets the app record from the microphone.
+- **Location and contacts are unavailable**, not "denied on request": no grant exists.
+- `/etc` is readable (hostname, network configuration files, but not secrets in home folders), `/sys` is
+  readable, and `/dev/dri` (the GPU) is always available.
+- The sandbox is bubblewrap with user namespaces, not a second user: it restricts what the app can open, and
+  it does not limit its CPU or memory use.
+- Granting a group is all or nothing: `files` is every file in those five folders, `network` is the whole
+  network including the local one.
+- Apps cannot ask for a permission at run time; the grants are fixed until you change them with
+  `revive-android permissions`.
+
+Tests: `python tools/atl/test_revive_android.py` (Linux and Windows; it needs neither bubblewrap nor a phone).
+
 ## What was tested
 
 Measured on the Xiaomi Mi A2 with APKs from the

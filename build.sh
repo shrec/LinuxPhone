@@ -92,8 +92,14 @@ for a in $APPS; do
       [ -f "$SRC/out/atl/atl-stage.tar.gz" ] && [ -s "$SRC/out/atl/runtime-packages.txt" ] \
         || { echo "android: out/atl/{atl-stage.tar.gz,runtime-packages.txt} missing" >&2; exit 1; }
       APP_PKGS+=,$(grep -v '^$' "$SRC/out/atl/runtime-packages.txt" | paste -sd,)
+      # revive-android (tools/atl) runs apps in bubblewrap behind a filtered xdg-dbus-proxy; it is a Python 3 script
+      APP_PKGS+=,bubblewrap,xdg-dbus-proxy,python3
+      # tr -d '\r': a CRLF checkout on a Windows host must not break the #! line
       ANDROID_HOOK=(--customize-hook="tar -C \"\$1\" --no-same-owner --no-overwrite-dir -xzf \"$SRC/out/atl/atl-stage.tar.gz\" \
-        && chroot \"\$1\" ldconfig") ;;
+        && chroot \"\$1\" ldconfig" \
+        --customize-hook="mkdir -p \"\$1/usr/lib/revive\" \
+        && tr -d '\r' < \"$SRC/tools/atl/revive-android\" > \"\$1/usr/bin/revive-android\" && chmod 0755 \"\$1/usr/bin/revive-android\" \
+        && tr -d '\r' < \"$SRC/tools/revive-port/revive-port.py\" > \"\$1/usr/lib/revive/revive_port.py\" && chmod 0644 \"\$1/usr/lib/revive/revive_port.py\"") ;;
     dotnet)
       # Shared .NET runtime in /usr/lib/dotnet. The download is cached on the /work volume and
       # checked against the pinned sha512 every build; a mismatch stops the build.
