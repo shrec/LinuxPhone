@@ -1,0 +1,16 @@
+[Desktop Entry]
+# Shadows /usr/share/applications/org.gnome.Snapshot.desktop on the Mi A2: the camera viewfinder
+# uploads a 1080p frame per refresh, and with the session's FD_MESA_DEBUG=noblit (Adreno 5xx
+# workaround, etc/environment.d/90-adreno5xx.conf) that upload is too slow, so the picture stutters.
+# Measured 2026-12-02: Snapshot used 38% CPU and starved the camera; without noblit 8%, smooth.
+# The viewfinder renders correctly without noblit. Not DBusActivatable: D-Bus activation would
+# start it with the session environment (noblit) instead of this Exec line.
+Name=Camera
+Comment=Take pictures and videos
+Type=Application
+Exec=env -u FD_MESA_DEBUG snapshot
+Terminal=false
+Categories=AudioVideo;Video;Recorder;GNOME;GTK;
+Keywords=picture;photos;camera;webcam;snapshot;
+Icon=org.gnome.Snapshot
+StartupNotify=true
