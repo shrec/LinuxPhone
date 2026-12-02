@@ -481,13 +481,15 @@ class BuildHookTests(unittest.TestCase):
         self.assertIn('--customize-hook="SRC=\\"$SRC\\"; $MARKET_INSTALL"', text)  # and the android hook runs it
         subprocess.run(["sh", "-c", 'SRC="%s"; %s' % (REPO, found.group(1)), "sh", str(self.root)], check=True)
         lib = self.root / "usr" / "lib" / "revive" / "market"
-        self.assertEqual(sorted(os.listdir(str(lib))), ["nostr.py", "relay.py", "revive-market", "wot.py"])
+        self.assertEqual(sorted(os.listdir(str(lib))), ["nostr.py", "relay.py", "revive-market", "revive_market.py",
+                                                       "wot.py"])
         for name in os.listdir(str(lib)):
             data = (lib / name).read_bytes()
             self.assertNotIn(b"\r", data)
             self.assertEqual(data, (HERE / name).read_bytes().replace(b"\r", b""))
         self.assertEqual(os.stat(str(lib / "revive-market")).st_mode & 0o777, 0o755)
         self.assertEqual(os.stat(str(lib / "nostr.py")).st_mode & 0o777, 0o644)
+        self.assertEqual(os.stat(str(lib / "revive_market.py")).st_mode & 0o777, 0o644)
         link = self.root / "usr" / "bin" / "revive-market"
         self.assertTrue(link.is_symlink())
         self.assertEqual(os.readlink(str(link)), "../lib/revive/market/revive-market")
@@ -496,7 +498,7 @@ class BuildHookTests(unittest.TestCase):
         for args in (["--help"], ["install", "--help"]):
             done = subprocess.run([sys.executable, str(link)] + args, cwd=str(self.root), env=env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-            self.assertEqual(done.returncode, 0, done.stderr)  # nostr.py was found next to the real file
+            self.assertEqual(done.returncode, 0, done.stderr)  # revive_market.py and nostr.py found next to the real file
             self.assertIn("usage: revive-market", done.stdout)
         self.assertIn("--keep", done.stdout)
         done = subprocess.run([sys.executable, str(link), "key", "show"], cwd=str(self.root),

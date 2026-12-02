@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.dont_write_bytecode = True  # the extensionless revive-market would leave a __pycache__ behind
+sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 
 
@@ -34,7 +34,7 @@ def load(name, path):
 
 
 nostr = load("nostr", HERE / "nostr.py")
-market = load("revive_market", HERE / "revive-market")
+market = load("revive_market", HERE / "revive_market.py")
 relay = market.load_relay()  # the very module revive-market uses, so the exception classes are the same
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"

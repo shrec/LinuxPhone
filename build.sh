@@ -94,13 +94,14 @@ for a in $APPS; do
       APP_PKGS+=,$(grep -v '^$' "$SRC/out/atl/runtime-packages.txt" | paste -sd,)
       # revive-android (tools/atl) runs apps in bubblewrap behind a filtered xdg-dbus-proxy; it is a Python 3 script
       APP_PKGS+=,bubblewrap,xdg-dbus-proxy,python3
-      # revive-market (tools/market): the modules next to it in /usr/lib/revive/market, found through the
-      # /usr/bin symlink (it resolves its own path). The symlink is relative so it also works under any root.
+      # revive-market (tools/market): the launcher and its modules (revive_market.py, nostr.py, ...) side by side in
+      # /usr/lib/revive/market; the launcher is found through the /usr/bin symlink (it resolves its own path and
+      # imports revive_market.py from there). The symlink is relative so it also works under any root.
       # tests: tools/market/test_install.py runs this text with SRC and $1 set.
       MARKET_INSTALL='mkdir -p "$1/usr/bin" "$1/usr/lib/revive/market" \
-        && for f in revive-market nostr.py relay.py wot.py; do \
+        && for f in revive-market revive_market.py nostr.py relay.py wot.py; do \
              tr -d "\r" < "$SRC/tools/market/$f" > "$1/usr/lib/revive/market/$f" || exit 1; done \
-        && chmod 0644 "$1/usr/lib/revive/market/nostr.py" "$1/usr/lib/revive/market/relay.py" "$1/usr/lib/revive/market/wot.py" \
+        && chmod 0644 "$1/usr/lib/revive/market/revive_market.py" "$1/usr/lib/revive/market/nostr.py" "$1/usr/lib/revive/market/relay.py" "$1/usr/lib/revive/market/wot.py" \
         && chmod 0755 "$1/usr/lib/revive/market/revive-market" \
         && ln -sfn ../lib/revive/market/revive-market "$1/usr/bin/revive-market"'
       # tr -d '\r': a CRLF checkout on a Windows host must not break the #! line

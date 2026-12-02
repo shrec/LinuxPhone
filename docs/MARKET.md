@@ -13,10 +13,11 @@ Everything is Python 3 standard library only and runs on the phone and on a PC:
 | `tools/market/nostr.py` | secp256k1, BIP-340 Schnorr sign/verify, NIP-01 event id/sign/verify, NIP-19 `npub`/`nsec` |
 | `tools/market/relay.py` | relay client: WebSocket (RFC 6455, `ws://` and `wss://`) and NIP-01 publish/query |
 | `tools/market/wot.py` | reviews (NIP-22 comments with a rating tag), NIP-02 follow lists and the web-of-trust score: pure functions |
-| `tools/market/revive-market` | the command line: `key`, `release`, `verify`, `publish`, `fetch`, `trust`, `review`, `reviews`, `install` |
+| `tools/market/revive-market` | the command line: `key`, `release`, `verify`, `publish`, `fetch`, `search`, `trust`, `review`, `reviews`, `install`; `--json` on `search`, `fetch`, `reviews`, `trust list`, `key show` |
 | `tools/market/test_market.py` | tests: `python tools/market/test_market.py` (Linux and Windows, no network) |
 | `tools/market/test_relay.py` | relay tests against an in-process fake relay: `python tools/market/test_relay.py` (no network) |
 | `tools/market/test_wot.py` | wot.py, trust list and review -> reviews tests, using that fake relay: `python tools/market/test_wot.py` (no network) |
+| `tools/market/test_search.py` | `search` and every `--json` output, using that fake relay: `python tools/market/test_search.py` (Linux and Windows, no network) |
 | `tools/market/test_install.py` | `install` against that fake relay, a local http server and a `revive-android` stub; build.sh's install commands: `python tools/market/test_install.py` (no network) |
 | `tools/market/bip340-test-vectors.csv` | the official BIP-340 vectors (bitcoin/bips, `bip-0340/test-vectors.csv`) |
 
@@ -24,21 +25,23 @@ Everything is Python 3 standard library only and runs on the phone and on a PC:
 
 ```
 revive-market key new [--force]
-revive-market key show
+revive-market key show [--json]
 revive-market release APK --url URL [--channel main] [--summary TEXT] [--name NAME]
                       [--license SPDX] [--repository URL] [-o FILE]
 revive-market verify FILE.json [--apk APK]
 revive-market publish FILE.json [--relay URL ...] [--timeout SECONDS]
-revive-market fetch APP_ID [--relay URL ...] [--author NPUB_OR_HEX] [-o FILE.json] [--timeout SECONDS]
+revive-market fetch APP_ID [--relay URL ...] [--author NPUB_OR_HEX] [-o FILE.json] [--timeout SECONDS] [--json]
+revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM|any] [--limit N] [--timeout SECONDS] [--json]
 revive-market trust add|remove NPUB_OR_HEX
-revive-market trust list
+revive-market trust list [--json]
 revive-market review APP_ID --author NPUB --rating 1-5 [--text TEXT] [--relay URL ...] [--timeout SECONDS]
-revive-market reviews APP_ID --author NPUB [--relay URL ...] [--depth 1|2] [--timeout SECONDS]
+revive-market reviews APP_ID --author NPUB [--relay URL ...] [--depth 1|2] [--timeout SECONDS] [--json]
 revive-market install APP_ID [--author NPUB_OR_HEX] [--relay URL ...] [--grant GROUP[,GROUP]] [--sdk-int N]
                       [--keep APK_PATH] [--timeout SECONDS]
 ```
 
-`trust`, `review` and `reviews` are described under "Reviews and trust" below, `install` under "Install".
+`trust`, `review` and `reviews` are described under "Reviews and trust" below, `install` under "Install", `search`
+under "Search" and the `--json` output (the contract for a graphical market app) under "JSON output".
 
 **Keys.** `key new` creates a random secret key in `$XDG_CONFIG_HOME/revive-market/key` (default
 `~/.config/revive-market/key`), as 64 hex characters, mode 0600 on POSIX (the directory 0700). It prints the
@@ -207,9 +210,10 @@ download host learns your IP address and which file you asked for, as any web se
 and the size say that the file is the one the author published; they do not say that the author is who you think
 it is (see "Trust").
 
-On the phone the `android` build bundle installs `revive-market` and its modules in `/usr/lib/revive/market/`
-with a symlink `/usr/bin/revive-market` (the command finds `nostr.py`, `relay.py` and `wot.py` next to the real
-file, and `revive-port` at `/usr/lib/revive/revive_port.py`). `tools/market/test_install.py` runs the command end
+On the phone the `android` build bundle installs `revive-market` (a small launcher) and its modules
+(`revive_market.py`, the program itself, `nostr.py`, `relay.py`, `wot.py`) in `/usr/lib/revive/market/` with a
+symlink `/usr/bin/revive-market` (the launcher resolves its real path, imports `revive_market.py` from there, which
+finds the other modules next to it, and `revive-port` at `/usr/lib/revive/revive_port.py`). `tools/market/test_install.py` runs the command end
 to end against the fake relay, a local http server and a stub for `revive-android`, and runs build.sh's install
 commands into a temporary root (Linux only).
 
@@ -303,6 +307,137 @@ breakdown shows how many reviews were left out so that the user can see that, in
 Not built: the market UI, Tor (relays learn your IP address and the app you ask about), Lightning. See "Not built
 yet" below.
 
+## Search
+
+```
+revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM] [--limit N] [--json] [--timeout SECONDS]
+```
+
+`search` is the catalog: it lists the apps the relays hold, so that a market UI (or a person) can browse before
+`fetch` or `install`. It asks every relay in the relay list for app events (kind 32267) with a `REQ` filter
+`{"kinds": [32267], "limit": N}` plus `"#f": [PLATFORM]` unless `--platform any` is given, and then:
+
+1. keeps only the **newest app event per (author, `d`)** (`created_at`; on a tie the lowest id wins, as in
+   NIP-01), so an author's older versions of the same app listing never show up;
+2. keeps the apps whose app id (`d`), `name` or `summary` contains `TEXT`, ignoring case (no `TEXT`: everything);
+3. sorts the apps whose **author is one of your roots** first (the keys in the trust list plus your own key, the
+   same roots `reviews` uses), then by name (case-insensitive, then app id), and prints one line per app.
+
+`--platform` is the `f` tag asked for, default `android-arm64-v8a` (what revive runs); `--platform any` sends no
+`#f` filter and also lists apps without one. `--limit N` (default 100) is the `limit` of the filter: the number
+of app events asked of **each** relay. A name with no `name` tag is listed under its app id.
+
+Human output, one line per app: name, app id, the author's `npub` cut to 16 characters plus `...`, and the first
+line of the summary, all separated by two spaces and cut to the terminal width (`$COLUMNS`, else the terminal's own width, else 80; control
+characters in names and summaries are shown as `?`). Messages (a relay that is unreachable, "no app found") go to
+stderr; an empty catalog is not an error (exit 0).
+
+```
+Atlas  org.maps.viewer  npub1qqqqqqqqqqq...  Offline maps and routes
+Pigeon  com.chat.app  npub1wwwwwwwwwww...  Talk to your friends
+```
+
+**What search can and cannot see.** Nostr has no global index and no server of our own: `search` sees only what
+the relays you ask hold, and a relay decides what it returns (its own `limit` ceiling, what it keeps, what it
+filters out). Another relay may know apps this one never saw. The text match is done here, after the relays
+answered, on the newest `--limit` app events of each relay: with a busy relay and a small `--limit`, an app that
+matches `TEXT` but is older than those events is not found, and a relay cannot be asked "all apps matching
+TEXT". Raise `--limit`, or add relays with `--relay`, to look further. Every event is signature-checked by
+`relay.py` like everywhere else, but listing an app says nothing about its author: see "Trust", and the first
+sort key only says that you trust the author's key, not that the app is good.
+
+## JSON output
+
+`--json` is accepted by `search`, `fetch`, `reviews`, `trust list` and `key show`. These shapes are the contract
+the market UI reads. With `--json`:
+
+- **stdout holds exactly one JSON document** (followed by a newline) and nothing else; it is ASCII only
+  (non-ASCII characters are `\uXXXX` escapes), so a console or pipe with a legacy encoding cannot damage it.
+- **Every human message goes to stderr**: relay warnings, "wrote N events", the lines `reviews` and `fetch` print,
+  the list of authors when `fetch` needs `--author`. The exit status is the same as without `--json`.
+- **When the command fails (exit 1) stdout is empty**, there is no error document: the reason is on stderr.
+- Keys are fixed; a value that does not exist is `null`, never a missing key. Hex keys are lowercase, `npub` is
+  NIP-19, `created_at` is a Unix time in seconds (an integer).
+- Text written by others (`name`, `summary`, review `text`) is passed on **as it is**, with newlines and control
+  characters: a UI shows it as plain text and decides how much of it to show. (The human output shortens it and
+  replaces control characters.)
+
+### search
+
+```
+{
+  "relays": 2,
+  "apps": [
+    {
+      "app_id": "org.maps.viewer",
+      "name": "Atlas",
+      "summary": "Offline maps and routes",
+      "npub": "npub1...",
+      "pubkey": "<64 hex>",
+      "trusted": true,
+      "platforms": ["android-arm64-v8a"],
+      "license": "MIT",
+      "repository": null,
+      "created_at": 1700000000
+    }
+  ]
+}
+```
+
+`relays` is the number of relays that answered (the unreachable ones are not counted). `apps` is in the order
+described above (trusted authors first, then by name) and is `[]` when nothing matches. Per app: `app_id` is the
+event's `d`; `name` the `name` tag, else the app id; `summary` the `summary` tag, `""` when there is none;
+`pubkey` and `npub` the author; `trusted` is true when the author is one of your roots; `platforms` all the `f`
+tags of the event; `license` and `repository` the tags of that name or `null`; `created_at` the event's time.
+Two authors of the same `app_id` are two entries (`fetch --author` picks one).
+
+### fetch
+
+The array of three signed events that `fetch` writes with `-o`, in the order `release` writes it: asset, release,
+app. With `--json` the array is on stdout **also when `-o FILE` is given** (the file gets the same events, with
+non-ASCII characters unescaped). Each event is a NIP-01 event:
+`{"id", "pubkey", "created_at", "kind", "tags", "content", "sig"}`. With several authors and no `--author` there
+is no document: the authors are listed on stderr and the exit status is 1.
+
+### reviews
+
+```
+{
+  "score": 4.0,
+  "trusted": {"count": 1, "mean": 4.0, "reviews": [
+    {"npub": "npub1...", "rating": 4, "text": "solid", "created_at": 1700000000}
+  ]},
+  "second": {"count": 0, "mean": null, "reviews": []},
+  "others": {"count": 0, "mean": null, "reviews": []},
+  "author": {"count": 0, "mean": null, "reviews": []}
+}
+```
+
+`score` is the web-of-trust score (a number from 1 to 5, `null` when no trusted or second-degree review exists or
+you have no roots), as in "The score". The four groups are the ones of that section: `trusted`, `second`,
+`others` (listed, never counted) and `author` (the app author's own review, never counted). Each group has
+`count`, `mean` (`null` without reviews) and `reviews`, the newest review of each reviewer, newest first, with the
+reviewer's `npub`, the `rating` (1 to 5, an integer), the full review `text` and `created_at`. Unlike the human
+output, all four groups list their reviews. The header line and the score line that the human output prints go
+to stderr.
+
+### trust list
+
+```
+{"keys": [{"npub": "npub1...", "hex": "<64 hex>"}], "own": {"npub": "npub1...", "hex": "<64 hex>"}}
+```
+
+`keys` is the trust list in file order, without duplicates (`[]` when empty). `own` is your own key, which is
+always a root and is not in `keys`, or `null` when you have no key yet.
+
+### key show
+
+```
+{"npub": "npub1...", "hex": "<64 hex>"}
+```
+
+Only the public key: **the secret key is never part of any output**, `--json` or not.
+
 ## Zapstore compatibility
 
 The kinds (3063, 30063, 32267), the required tags and the `<i>@<version>` release `d` follow Zapstore's relay
@@ -327,7 +462,9 @@ the APK's own signing certificate: trust rests on the Nostr key and the file has
 
 ## Not built yet
 
-- The market UI in the shell (browse, read and write reviews) and update checks; the command line has `install`.
+- The market UI in the shell (browse, read and write reviews) and update checks; the command line has `search`,
+  `install` and the `--json` output the UI will read.
+- A global index of apps: Nostr has none (see "Search"); no local cache of what the relays returned.
 - Tor (or any proxy) for relay connections: relays see your IP address today.
 - Lightning payments to developers.
 - Reproducible-build attestations. The author of an app is still the user's decision, made with `--author`.

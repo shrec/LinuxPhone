@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-sys.dont_write_bytecode = True  # the extensionless revive-market would leave a __pycache__ behind
+sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 
 
@@ -30,7 +30,7 @@ def load(name, path):
 
 
 nostr = load("nostr", HERE / "nostr.py")
-market = load("revive_market", HERE / "revive-market")
+market = load("revive_market", HERE / "revive_market.py")
 port_tests = load("test_revive_port_helpers", HERE.parent / "revive-port" / "test_revive_port.py")
 
 KNOWN_HEX = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"  # NIP-19 spec examples
