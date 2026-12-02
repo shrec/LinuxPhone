@@ -1,0 +1,74 @@
+# Tests on pushes and pull requests to main. Images are not built here (that takes hours in Docker).
+#   python: the standalone unittest files of the Python tools.
+#   qt:     shell/ and market/, built and ctest-ed on Debian testing. The phone runs Debian forky, so Qt is the same.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run the Python tests
+        # Standard library only, no network. Every file runs, then the step fails if any of them failed.
+        run: |
+          fail=0
+          for test in \
+            tools/market/test_market.py \
+            tools/market/test_relay.py \
+            tools/market/test_wot.py \
+            tools/market/test_install.py \
+            tools/market/test_search.py \
+            tools/market/test_tor.py \
+            tools/atl/test_revive_android.py \
+            tools/revive-port/test_revive_port.py; do
+            echo "== python3 $test"
+            python3 "$test" || fail=1
+          done
+          exit $fail
+
+  qt:
+    runs-on: ubuntu-latest
+    container: debian:testing
+    timeout-minutes: 45
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      QT_QPA_PLATFORM: offscreen   # the shell tests do not set it themselves
+      QT_QUICK_BACKEND: software   # the QML test must not need OpenGL: there is no GPU here
+    steps:
+      # The packages build.sh installs for its host build (libudev-dev ... libdbus-1-dev), plus python3 (market's tests
+      # are skipped without it) and the Qt Quick modules that the QML test loads at run time.
+      - name: Install the dependencies
+        run: |
+          apt-get update
+          apt-get install -y \
+            build-essential cmake git ca-certificates pkgconf python3 \
+            qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-l10n-tools \
+            qt6-wayland-dev qt6-wayland-private-dev libwayland-dev libwayland-bin \
+            libudev-dev libqrtr-dev libtinyalsa-dev libdbus-1-dev \
+            qt6-qpa-plugins \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates \
+            qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtqml-workerscript
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error

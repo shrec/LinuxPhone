@@ -3,6 +3,7 @@
 # revive: Linux for old Android phones
 
 <p align="center">
+  <a href="https://github.com/shrec/LinuxPhone/actions/workflows/ci.yml"><img src="https://github.com/shrec/LinuxPhone/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/shrec/LinuxPhone?color=39ff88" alt="License: MIT"></a>
   <a href="https://github.com/shrec/LinuxPhone/commits/main"><img src="https://img.shields.io/github/last-commit/shrec/LinuxPhone?color=39ff88" alt="Last commit"></a>
   <a href="https://github.com/shrec/LinuxPhone/stargazers"><img src="https://img.shields.io/github/stars/shrec/LinuxPhone?style=flat&color=39ff88" alt="GitHub stars"></a>
@@ -85,6 +86,8 @@ agents check them, and every change is built and measured on the real phone befo
 way, with a human owner setting direction.
 
 ## Build
+
+To skip the build, [download a prebuilt image](#download-a-prebuilt-image) instead: no Docker needed.
 
 Needs Docker (Docker Desktop on Windows/macOS). On a Linux host, enable arm64 emulation once:
 `docker run --privileged --rm tonistiigi/binfmt --install arm64`.
@@ -207,18 +210,53 @@ needs the space and a network connection.
 > **This erases everything on the phone**, and Android is gone until you reflash Xiaomi's stock
 > fastboot ROM (`flash_all`).
 
+Unlock the bootloader once, then flash a [prebuilt image](#download-a-prebuilt-image) or
+[your own build](#flash-your-own-build).
+
+### Unlock the bootloader
+
+Once per phone, whichever image you flash afterwards.
+
 1. In Android: Settings → About → tap *Build number* 7× → Developer options → enable *OEM unlocking* and *USB debugging*.
 2. Unlock the bootloader (confirm on the phone with the volume and power keys):
    ```sh
    adb reboot bootloader
    fastboot flashing unlock
    ```
-3. Test the kernel without flashing anything. The kernel log should scroll on the screen, then stop at
+
+### Download a prebuilt image
+
+Each release on [GitHub Releases](https://github.com/shrec/LinuxPhone/releases) is the image of one device, tagged
+`<codename>-YYYY.MM.DD` (for example `xiaomi-jasmine-2026.12.02`). No Docker and no build needed.
+[Unlock the bootloader](#unlock-the-bootloader) first, then:
+
+1. Download `boot.img`, `vbmeta.img`, `rootfs.img.xz` and `SHA256SUMS` into one folder.
+2. In that folder, check the files and unpack the root filesystem. `SHA256SUMS` covers the `.xz` and `unxz`
+   removes it, so check first:
+   ```sh
+   sha256sum -c SHA256SUMS      # every line must say OK
+   unxz rootfs.img.xz           # leaves rootfs.img, which fastboot flashes as it is
+   ```
+3. Flash and boot, from that folder:
+   ```sh
+   fastboot reboot bootloader
+   fastboot flash --slot=all vbmeta vbmeta.img
+   fastboot flash --slot=all boot   boot.img
+   fastboot flash userdata          rootfs.img
+   fastboot reboot
+   ```
+
+### Flash your own build
+
+[Unlock the bootloader](#unlock-the-bootloader) first. The commands use the images that `./build.sh` leaves in
+`out/xiaomi-jasmine/` (see [Build](#build)).
+
+1. Test the kernel without flashing anything. The kernel log should scroll on the screen, then stop at
    "rootfs not found", which is expected because nothing is flashed yet:
    ```sh
    fastboot boot out/xiaomi-jasmine/boot.img
    ```
-4. Flash and boot:
+2. Flash and boot:
    ```sh
    fastboot reboot bootloader
    fastboot flash --slot=all vbmeta out/xiaomi-jasmine/vbmeta.img
@@ -271,6 +309,8 @@ tools/revive-port/       revive-port: reports what an APK needs that ATL lacks (
 tools/market/            revive-market: the decentralized app market on Nostr (docs/MARKET.md)
 market/                  the Market app (Qt Quick), a touch front end for revive-market
 flash.sh                 updates a running phone over USB (reboot to fastboot, flash, boot)
+tools/release.sh         packages out/<device> and publishes it as a GitHub release (xz rootfs, SHA256SUMS, notes)
+.github/workflows/ci.yml runs the Python tests, and builds and tests shell/ and market/, on pushes and pull requests to main
 shell/                   revive-shell (Qt 6 / QML layer-shell client on phoc); ./shell/dev-deploy.sh builds it on a phone
 shell/system/            Revive.System, the device API (battery, display, power, keys, audio, ...)
 devices/<codename>/      everything device-specific (see CONTRIBUTING.md)
