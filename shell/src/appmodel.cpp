@@ -16,6 +16,7 @@ AppModel::AppModel(QObject *parent)
     m_coalesce->setInterval(300);
     connect(m_coalesce, &QTimer::timeout, this, &AppModel::reload);
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, m_coalesce, qOverload<>(&QTimer::start));
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, m_coalesce, qOverload<>(&QTimer::start));
     reload();
 }
 
@@ -53,7 +54,8 @@ void AppModel::rearmWatches()
     // Watch each scanned directory that exists; for a missing one, its nearest existing parent, so
     // the directory being created later is noticed. Re-armed after every reload because Qt drops
     // a watch when its directory is removed.
-    const QStringList old = m_watcher->directories();
+    // Drop every old watch (directories and files) first so nothing leaks across reloads.
+    const QStringList old = m_watcher->directories() + m_watcher->files();
     if (!old.isEmpty()) m_watcher->removePaths(old);
     QStringList paths;
     for (const QString &dir : scanDirs()) {
@@ -67,6 +69,18 @@ void AppModel::rearmWatches()
         }
         if (QFileInfo(p).isDir() && !paths.contains(p)) paths << p;
     }
+    // Also watch each .desktop file the scan will read: a directory watch does not report a file
+    // rewritten in place. Bounded by what the scan finds (the scanned directories, not recursive).
+    QStringList files;
+    for (const QString &dir : scanDirs()) {
+        const QDir d(QDir::current().absoluteFilePath(dir));
+        const QStringList names = d.entryList({QStringLiteral("*.desktop")}, QDir::Files);
+        for (const QString &n : names) {
+            const QString f = d.absoluteFilePath(n);
+            if (!files.contains(f)) files << f;
+        }
+    }
+    paths += files;
     if (!paths.isEmpty()) m_watcher->addPaths(paths);
 }
 

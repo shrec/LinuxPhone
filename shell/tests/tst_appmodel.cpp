@@ -63,6 +63,25 @@ private slots:
         QVERIFY(QFile::remove(apps + QStringLiteral("/late.desktop")));
         QTRY_VERIFY_WITH_TIMEOUT(!hasApp(model, QStringLiteral("late")), 5000);
     }
+
+    void entryRewrittenInPlaceShowsNewName()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("REVIVE_APP_DIRS", tmp.path().toUtf8());
+        const QString file = tmp.filePath(QStringLiteral("edit.desktop"));
+        QVERIFY(writeApp(file, QStringLiteral("Before")));
+        AppModel model;
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.data(model.index(0), AppModel::NameRole).toString(), QStringLiteral("Before"));
+
+        // Same file, same directory entry: only a watch on the file itself sees this.
+        QVERIFY(writeApp(file, QStringLiteral("After")));
+        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount() == 1
+                                      ? model.data(model.index(0), AppModel::NameRole).toString()
+                                      : QString(),
+                                  QStringLiteral("After"), 5000);
+    }
 };
 
 QTEST_MAIN(TstAppModel)
