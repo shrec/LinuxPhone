@@ -48,6 +48,9 @@ More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
 
 ## What works
 
+The full checklist (what works, what is partly there, what is missing, and what comes next) is in
+[docs/STATUS.md](docs/STATUS.md).
+
 | Area | State on the Xiaomi Mi A2 |
 |---|---|
 | Boot | mainline Linux 7.2 ([sdm660-mainline](https://github.com/sdm660-mainline/linux)), Debian forky arm64, systemd |
