@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """revive-market: describe an app release as signed Nostr events that anyone can verify, and move them over relays.
 
+    revive-market [--proxy URL | --tor] COMMAND ...      (publish, fetch, search, review, reviews, install)
     revive-market key new [--force]
     revive-market key show
     revive-market release APK --url URL [--channel main] [--summary TEXT] [--name NAME]
@@ -29,6 +30,10 @@ that is contacted) checked against the asset's sha256 and size, and `revive-andr
 search lists the app events (32267) the asked relays hold, the newest per (author, d), your trusted authors first;
 it only sees what those relays hold (Nostr has no global index). --json (search, fetch, reviews, trust list, key
 show) makes stdout exactly one JSON document and sends every message to stderr.
+--proxy socks5h://host:port (or --tor, the same as --proxy socks5h://127.0.0.1:9050; else the one URL in
+$XDG_CONFIG_HOME/revive-market/proxy) makes every relay connection and the APK download of install go through that
+SOCKS5 proxy, which resolves the host names; the path used (direct or via the proxy) is said once on stderr, a proxy
+that cannot be reached is an error (never a direct connection), and socks5:// or http:// URLs are refused.
 Python 3 standard library only. See docs/MARKET.md.
 """
 import argparse
@@ -38,6 +43,7 @@ import importlib.util
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -451,13 +457,88 @@ def relay_list(flags):
     return checked
 
 
+TOR_PROXY = "socks5h://127.0.0.1:9050"  # what --tor means: the Tor daemon's default SOCKS port on this machine
+NETWORK_COMMANDS = ("publish", "fetch", "search", "review", "reviews", "install")  # the commands that connect
+_route = {"proxy": None, "announced": False}
+
+
+def proxy_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base) / "revive-market" / "proxy"
+
+
+def check_proxy(url):
+    """`url` when it is a socks5h://host:port proxy, else a MarketError saying what is wrong."""
+    module = load_relay()
+    try:
+        module.parse_proxy(url)
+    except module.RelayError as e:
+        raise MarketError(str(e))
+    return url
+
+
+def resolve_proxy(args):
+    """The proxy URL for this run, or None for direct connections: --proxy or --tor, else the first (only) URL of
+    $XDG_CONFIG_HOME/revive-market/proxy ('#' starts a comment, blank lines are ignored), else None. A URL that is
+    not socks5h://host:port is refused, wherever it comes from."""
+    flag, tor = getattr(args, "proxy", None), getattr(args, "tor", False)
+    if flag is not None and tor:
+        raise MarketError("use --proxy URL or --tor, not both")
+    if flag is not None:
+        return check_proxy(flag.strip())
+    if tor:
+        return TOR_PROXY
+    path = proxy_path()
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as e:
+        raise MarketError("cannot read %s: %s" % (path, e))
+    urls = [line.split("#", 1)[0].strip() for line in text.splitlines() if line.split("#", 1)[0].strip()]
+    if len(urls) != 1:
+        raise MarketError("%s must hold exactly one proxy URL, socks5h://host:port (found %d); delete the file to "
+                          "connect directly" % (path, len(urls)))
+    try:
+        return check_proxy(urls[0])
+    except MarketError as e:
+        raise MarketError("%s: %s" % (path, e))
+
+
+def use_proxy(url):
+    """Set the proxy (None: direct) for the connections of this run; the route is announced again on first use."""
+    _route["proxy"], _route["announced"] = url, False
+
+
+def route():
+    """The proxy URL connections go through (None: direct). With a proxy the first call says so on stderr, once;
+    a direct connection (the default) stays silent, as it always was."""
+    proxy = _route["proxy"]
+    if not _route["announced"]:
+        _route["announced"] = True
+        if proxy:
+            sys.stderr.write("revive-market: connecting via %s (the proxy resolves host names)\n" % proxy)
+    return proxy
+
+
+def proxy_failure(error):
+    return "%s (nothing was contacted directly: with a proxy there is no fallback)" % error
+
+
 def connect_relays(urls, timeout):
-    """Open every relay in `urls`; the unreachable ones are reported and left out."""
+    """Open every relay in `urls`; the unreachable ones are reported and left out. A proxy that cannot be used
+    stops everything with an error."""
     module, sessions = load_relay(), []
+    proxy = route()
+    extra = {"proxy": proxy} if proxy else {}
     for url in urls:
-        session = module.Relay(url, timeout=timeout)
+        session = module.Relay(url, timeout=timeout, **extra)
         try:
             session.connect()
+        except module.ProxyError as e:
+            for opened in sessions:
+                opened.close()
+            raise MarketError(proxy_failure(e))
         except module.RelayError as e:
             sys.stderr.write("revive-market: %s: unreachable: %s\n" % (url, e))
             continue
@@ -497,15 +578,18 @@ def event_label(event):
 def send_events(events, urls, timeout):
     """Send every event to every relay in `urls`, print one line per relay and event, and return how many relays
     accepted all of them."""
-    module = load_relay()
+    module, proxy = load_relay(), route()
+    extra = {"proxy": proxy} if proxy else {}
     complete = 0
     for url in urls:
-        session, statuses = module.Relay(url, timeout=timeout), []
+        session, statuses = module.Relay(url, timeout=timeout, **extra), []
         try:
             session.connect()
             for event in events:
                 accepted, message = session.publish(event)
                 statuses.append("accepted" if accepted else "rejected: %s" % (message or "no reason given"))
+        except module.ProxyError as e:  # the same for every relay: stop, nothing goes out another way
+            raise MarketError(proxy_failure(e))
         except module.RelayError as e:
             statuses += ["unreachable: %s" % e] * (len(events) - len(statuses))
         finally:
@@ -958,11 +1042,68 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class _SocksConnection:
+    """What the http and https connections below share: the socket comes from the SOCKS5 proxy `proxy` (set by
+    _socks_connection) with the host name from the URL sent to it as a domain name, so that no lookup happens
+    here. Whatever goes wrong is an OSError, which urllib reports as a failed download: never a direct connection."""
+    proxy = None
+
+    def _tunnel(self):
+        module = load_relay()
+        timeout = self.timeout if isinstance(self.timeout, (int, float)) else module.DEFAULT_TIMEOUT
+        try:
+            return module.socks5_connect(self.proxy, self.host, self.port, timeout)
+        except module.RelayError as e:
+            raise OSError(str(e))
+
+
+class _SocksHTTPConnection(_SocksConnection, http.client.HTTPConnection):
+    def connect(self):
+        self.sock = self._tunnel()
+
+
+class _SocksHTTPSConnection(_SocksConnection, http.client.HTTPSConnection):
+    def connect(self):
+        sock = self._tunnel()
+        try:  # the default context: the certificate chain and the host name of the URL are verified
+            self.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+
+def _socks_connection(base, proxy):
+    return type(base.__name__, (base,), {"proxy": proxy})
+
+
+class _SocksHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, proxy):
+        super().__init__()
+        self._connection = _socks_connection(_SocksHTTPConnection, proxy)
+
+    def http_open(self, req):
+        return self.do_open(self._connection, req)
+
+
+class _SocksHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, proxy):
+        super().__init__()
+        self._connection = _socks_connection(_SocksHTTPSConnection, proxy)
+
+    def https_open(self, req):
+        return self.do_open(self._connection, req)
+
+
 def download(url, directory, limit, timeout):
     """Stream `url` into a new temporary file in `directory`, reading at most `limit` bytes; returns its path.
-    The file is removed again when anything goes wrong."""
+    The file is removed again when anything goes wrong. With a proxy (--proxy, --tor) every connection, redirects
+    included, goes through it; if it cannot be used the download fails."""
+    proxy = route()
     # no environment proxies: only the asset's own host is contacted; https verifies certificates (default context)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Redirects)
+    handlers = [urllib.request.ProxyHandler({}), _Redirects]
+    if proxy:
+        handlers += [_SocksHTTPHandler(proxy), _SocksHTTPSHandler(proxy)]
+    opener = urllib.request.build_opener(*handlers)
     fd, temp = tempfile.mkstemp(prefix=".revive-market-", suffix=".apk", dir=directory)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -1080,8 +1221,18 @@ def positive_int(text):
     return value
 
 
+def add_proxy_options(parser, default):
+    """--proxy URL and --tor. `default` None/False on the main parser, argparse.SUPPRESS on a command's own."""
+    parser.add_argument("--proxy", metavar="URL", default=None if default is None else default,
+                        help="reach relays and the APK download through this SOCKS5 proxy, socks5h://host:port "
+                             "(the proxy resolves the host names); also read from $XDG_CONFIG_HOME/revive-market/proxy")
+    parser.add_argument("--tor", action="store_true", default=False if default is None else default,
+                        help="same as --proxy %s (a local Tor)" % TOR_PROXY)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="revive-market", description=__doc__.split("\n")[0])
+    add_proxy_options(parser, None)
     sub = parser.add_subparsers(dest="command", required=True)
     key = sub.add_parser("key", help="manage the signing key")
     key_sub = key.add_subparsers(dest="key_command", required=True)
@@ -1166,12 +1317,17 @@ def build_parser():
     sea.add_argument("--json", action="store_true", help="print one JSON document on stdout, messages on stderr")
     sea.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
     sea.set_defaults(func=cmd_search)
+    for name in NETWORK_COMMANDS:  # also accepted after the command (`install APP --tor`); SUPPRESS keeps a value given before it
+        add_proxy_options(sub.choices[name], argparse.SUPPRESS)
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
+        # only the commands that talk to a network read the proxy settings: `key` or `verify` must work even
+        # when the proxy file is broken
+        use_proxy(resolve_proxy(args) if args.command in NETWORK_COMMANDS else None)
         return args.func(args)
     except MarketError as e:
         sys.stderr.write("revive-market: %s\n" % e)

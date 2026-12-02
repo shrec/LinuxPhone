@@ -137,7 +137,10 @@ for a in $APPS; do
         && ln -sfn /usr/lib/dotnet/dotnet \"\$1/usr/bin/dotnet\" \
         && printf '/usr/lib/dotnet\n' > \"\$1/etc/dotnet/install_location\" \
         && { ls \"\$1\"/usr/lib/*/libicuuc.so.* >/dev/null 2>&1 || { echo 'dotnet: libicu missing from the image' >&2; exit 1; }; }") ;;
-    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files android dotnet)" >&2; exit 1 ;;
+    # The Debian tor package; its systemd service listens on 127.0.0.1:9050 by default, which is what
+    # `revive-market --tor` connects to (docs/MARKET.md). Nothing else is configured.
+    tor) APP_PKGS+=,tor ;;
+    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files android dotnet tor)" >&2; exit 1 ;;
   esac
 done
 # Compressed swap in RAM (ZRAM_PERCENT): the package, its generator config and the sysctl are added together.

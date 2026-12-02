@@ -552,4 +552,6 @@ class BuildHookTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # the --proxy/--tor tests (they build on ApkServer above) run with this suite
+    from test_tor import SocksClientTests, TorCommandTests, TorInstallTests, BuildBundleTests  # noqa: F401
     unittest.main()

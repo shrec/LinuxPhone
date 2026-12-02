@@ -11,6 +11,11 @@ Two layers, both small enough to read in one sitting:
              Every event a relay sends is run through nostr.check_event (id and signature) and must match one
              of the filters that were asked for. Anything else is dropped and counted in `Relay.dropped`.
              A relay is never trusted: it can withhold events, but it cannot make us accept a forged one.
+  SOCKS5     Optional, `proxy="socks5h://host:port"` on WebSocket and Relay (RFC 1928, no authentication only):
+             the relay's host name goes to the proxy as a domain name (ATYP 3), so the proxy resolves it and this
+             machine never does; wss:// then runs TLS to that host name over the tunnel with the default verified
+             context. Any other proxy URL is refused, and a proxy that cannot be used is an error, never a reason
+             to connect directly. Without a proxy nothing changes.
 
 See docs/MARKET.md.
 """
@@ -45,6 +50,10 @@ class RelayError(Exception):
 
 class RelayTimeout(RelayError):
     """The operation did not finish within its time limit."""
+
+
+class ProxyError(RelayError):
+    """The SOCKS5 proxy cannot be used (unreachable, not SOCKS5, wants authentication): the same for every relay."""
 
 
 def _load_nostr():
@@ -83,6 +92,117 @@ def parse_url(url):
     return secure, host, port or (443 if secure else 80), path
 
 
+# ---------------------------------------------------------------- SOCKS5 (RFC 1928)
+
+SOCKS_REPLIES = {1: "general SOCKS server failure", 2: "connection not allowed by ruleset",
+                 3: "network unreachable", 4: "host unreachable", 5: "connection refused",
+                 6: "TTL expired", 7: "command not supported", 8: "address type not supported"}
+
+
+def parse_proxy(url):
+    """(host, port) of a "socks5h://host:port" proxy URL (port 1080 when left out); RelayError for anything else.
+    Only socks5h is accepted: with socks5:// the client would look the relay's name up itself, and an http://
+    proxy is not SOCKS. No user name or password: only the "no authentication" method is spoken."""
+    if not isinstance(url, str) or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in url):
+        raise RelayError("bad proxy URL %r" % (url,))
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError as e:
+        raise RelayError("bad proxy URL %r: %s" % (url, e))
+    if parts.scheme != "socks5h":
+        hint = ""
+        if parts.scheme == "socks5":
+            hint = " (socks5:// looks host names up on this machine; socks5h:// lets the proxy do it)"
+        raise RelayError("a proxy URL must look like socks5h://host:port, not %r%s" % (url, hint))
+    if (not host or port == 0 or parts.username is not None or parts.password is not None
+            or parts.path not in ("", "/") or parts.query or parts.fragment):
+        raise RelayError("a proxy URL must look like socks5h://host:port (no user name, password or path), "
+                         "not %r" % url)
+    return host, port or 1080
+
+
+def socks5_connect(proxy, host, port, timeout=DEFAULT_TIMEOUT):
+    """A socket connected to host:port through the SOCKS5 proxy `proxy` (a socks5h:// URL), method "no
+    authentication" only. `host` always goes to the proxy as a domain name (ATYP 3), never as an address looked
+    up here: the proxy resolves it. ProxyError when the proxy cannot be reached or does not speak SOCKS5, plain
+    RelayError when it refuses this one target. There is no fallback to a direct connection."""
+    proxy_host, proxy_port = parse_proxy(proxy)
+    try:
+        name = host.encode("ascii") if host.isascii() else host.encode("idna")
+    except UnicodeError:
+        raise RelayError("cannot send the host name %r to the proxy" % host)
+    if not 1 <= len(name) <= 255 or not 0 < port < 65536:
+        raise RelayError("cannot ask the proxy for %r port %r" % (host, port))
+    deadline = time.monotonic() + timeout
+
+    def left():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RelayTimeout("the proxy did not answer within %g s" % timeout)
+        return remaining
+
+    try:
+        sock = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
+    except OSError as e:  # includes the timeout
+        raise ProxyError("cannot reach the proxy %s: %s" % (proxy, e))
+
+    def send(data):
+        sock.settimeout(left())
+        try:
+            sock.sendall(data)
+        except socket.timeout:
+            raise ProxyError("the proxy %s did not take the request within %g s" % (proxy, timeout))
+        except OSError as e:
+            raise ProxyError("proxy connection error: %s" % e)
+
+    def read(n):
+        data = b""
+        while len(data) < n:
+            sock.settimeout(left())
+            try:
+                chunk = sock.recv(n - len(data))
+            except socket.timeout:
+                raise RelayTimeout("the proxy did not answer within %g s" % timeout)
+            except OSError as e:
+                raise ProxyError("proxy connection error: %s" % e)
+            if not chunk:
+                raise ProxyError("the proxy %s closed the connection" % proxy)
+            data += chunk
+        return data
+
+    try:
+        send(b"\x05\x01\x00")  # version 5, one method: 0 = no authentication
+        try:
+            version, method = read(2)
+        except RelayTimeout:  # silent at the greeting: the proxy itself is unusable, for every relay alike
+            raise ProxyError("the proxy %s did not answer the SOCKS5 greeting within %g s" % (proxy, timeout))
+        if version != 5:
+            raise ProxyError("%s is not a SOCKS5 proxy" % proxy)
+        if method != 0:
+            raise ProxyError("the proxy %s wants authentication, which is not supported" % proxy)
+        send(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + struct.pack(">H", port))  # CONNECT, ATYP 3
+        version, reply, _reserved, atyp = read(4)
+        if version != 5:
+            raise ProxyError("%s is not a SOCKS5 proxy" % proxy)
+        if reply != 0:
+            raise RelayError("the proxy could not connect to %s:%d: %s" % (
+                host, port, SOCKS_REPLIES.get(reply, "error 0x%02x" % reply)))
+        if atyp == 1:
+            read(4 + 2)
+        elif atyp == 4:
+            read(16 + 2)
+        elif atyp == 3:
+            read(read(1)[0] + 2)
+        else:
+            raise ProxyError("the proxy %s sent an address type %d it should not" % (proxy, atyp))
+    except BaseException:
+        sock.close()
+        raise
+    sock.settimeout(timeout)  # as a direct socket.create_connection leaves it
+    return sock
+
+
 # ---------------------------------------------------------------- WebSocket (RFC 6455)
 
 def _xor_mask(data, key):
@@ -110,11 +230,14 @@ def encode_frame(opcode, payload, mask_key=None):
 class WebSocket:
     """A client connection. Every operation runs against one deadline (`timeout` seconds from its start)."""
 
-    def __init__(self, url, timeout=DEFAULT_TIMEOUT, max_frame=MAX_FRAME):
+    def __init__(self, url, timeout=DEFAULT_TIMEOUT, max_frame=MAX_FRAME, proxy=None):
         self.url = url
         self.timeout = timeout
         self.max_frame = max_frame
         self.secure, self.host, self.port, self.path = parse_url(url)
+        if proxy is not None:
+            parse_proxy(proxy)  # refused here, before anything is contacted
+        self.proxy = proxy  # a socks5h:// URL, or None for a direct connection
         self.sock = None
         self._buf = bytearray()
         self._deadline = None
@@ -175,12 +298,17 @@ class WebSocket:
 
     def connect(self):
         self._arm()
-        try:
-            raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
-        except socket.timeout:
-            raise RelayTimeout("cannot connect: timed out after %g s" % self.timeout)
-        except OSError as e:
-            raise RelayError("cannot connect: %s" % e)
+        if self.proxy is not None:
+            # through the proxy only: it resolves the host name, and a proxy that cannot be used is an error,
+            # never a reason to connect directly
+            raw = socks5_connect(self.proxy, self.host, self.port, self.timeout)
+        else:
+            try:
+                raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
+            except socket.timeout:
+                raise RelayTimeout("cannot connect: timed out after %g s" % self.timeout)
+            except OSError as e:
+                raise RelayError("cannot connect: %s" % e)
         if self.secure:
             context = ssl.create_default_context()  # verifies the certificate chain and the host name
             try:
@@ -351,10 +479,10 @@ def match_filter(flt, event):
 class Relay:
     """One relay: connect, then publish() and query() as often as needed, then close()."""
 
-    def __init__(self, url, timeout=DEFAULT_TIMEOUT, max_frame=MAX_FRAME):
+    def __init__(self, url, timeout=DEFAULT_TIMEOUT, max_frame=MAX_FRAME, proxy=None):
         self.url = url
         self.timeout = timeout
-        self.ws = WebSocket(url, timeout=timeout, max_frame=max_frame)
+        self.ws = WebSocket(url, timeout=timeout, max_frame=max_frame, proxy=proxy)
         self.dropped = 0  # events the relay sent that failed check_event or matched no filter, in total
         self.ended = None  # how the last query ended: eose, closed, notice, limit, timeout or dropped
         self.notice = None  # the text of the last NOTICE/CLOSED, or the error that ended a query

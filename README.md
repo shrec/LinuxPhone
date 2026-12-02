@@ -96,7 +96,7 @@ the environment wins. The build log prints the chosen values (`== build options:
 |---|---|---|
 | `SLIM_DOCS` | `1` | Do not install `/usr/share/doc`, `man`, `info` and `help`. `/usr/share/doc/*/copyright` stays, for license compliance. `0` installs everything. |
 | `LOCALES` | `en ka` | Space-separated languages kept under `/usr/share/locale`: each one and its variants (`en`, `en_GB`, `ka@...`), plus `locale.alias`. `all` keeps everything. |
-| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. The extra bundles `android` (Android apps, large, slow first build) and `dotnet` (shared .NET runtime for MAUI apps, 35 MB download) are only installed when you list them; see below. |
+| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. The extra bundles `android` (Android apps, large, slow first build), `dotnet` (shared .NET runtime for MAUI apps, 35 MB download) and `tor` (a local Tor daemon for `revive-market --tor`) are only installed when you list them; see below. |
 | `ZRAM_PERCENT` | `50` | Compressed swap in RAM (zram), sized at this percent of RAM, zstd, swap priority 100. Installs `systemd-zram-generator`, writes `/etc/systemd/zram-generator.conf` and sets `vm.swappiness=100` in `/etc/sysctl.d/99-revive-zram.conf`. `0` adds none of these. |
 
 Why `ZRAM_PERCENT`: the Mi A2 has 4 GB of RAM and no swap. A compile plus Firefox filled it; with
@@ -122,6 +122,7 @@ App bundles and their packages:
 | `files` | `portfolio-filemanager` |
 | `android` | The Android Translation Layer (runs Android APKs), built from source, plus the Debian libraries it needs. Not in the default `APPS`. |
 | `dotnet` | The pinned shared .NET 11.0.0 runtime (linux-arm64) in `/usr/lib/dotnet`, plus `libssl3t64`, `zlib1g`, `libstdc++6`. Not in the default `APPS`. |
+| `tor` | The Debian `tor` package; its service listens on `127.0.0.1:9050`, where `revive-market --tor` connects ([docs/MARKET.md](docs/MARKET.md)). Not in the default `APPS`. |
 
 `android` lets Android apps run natively on revive (no container, no Google services); see
 [docs/ANDROID-APPS.md](docs/ANDROID-APPS.md) for what works. revive applies local ATL patches from

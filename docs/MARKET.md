@@ -25,6 +25,7 @@ Everything is Python 3 standard library only and runs on the phone and on a PC:
 ## Commands
 
 ```
+revive-market [--proxy socks5h://HOST:PORT | --tor] COMMAND ...   (publish, fetch, search, review, reviews, install)
 revive-market key new [--force]
 revive-market key show [--json]
 revive-market release APK --url URL [--channel main] [--summary TEXT] [--name NAME]
@@ -156,8 +157,50 @@ there is no option to turn that off) or `ws://` (unencrypted: a warning is print
 ### What the relays learn
 
 Every relay you contact sees your **IP address** and the **app ids you ask for** (and for `publish`, the signed
-events, which are public by design). With a few relays in the list, each of them learns that. Tor or another
-proxy is not built yet, so use a VPN if the IP address matters.
+events, which are public by design). With a few relays in the list, each of them learns that. `--tor` (or another
+SOCKS5 proxy) takes the first away; it cannot take the second, see below.
+
+### Tor and proxies
+
+```
+revive-market --tor install APP_ID
+revive-market --proxy socks5h://127.0.0.1:9050 search TEXT
+```
+
+`--proxy URL` and `--tor` are global options (also accepted after the command) for the commands that connect:
+`publish`, `fetch`, `search`, `review`, `reviews` and `install`. `--tor` means `--proxy socks5h://127.0.0.1:9050`,
+the port the Debian `tor` package listens on (the optional `tor` build bundle, `APPS="... tor"`, installs it; its
+systemd service starts at boot). Without either option the proxy is the one URL in
+`$XDG_CONFIG_HOME/revive-market/proxy` (default `~/.config/revive-market/proxy`; `#` starts a comment, blank lines
+are ignored), and without that file connections are direct, as before. Precedence: `--proxy` or `--tor`, then the
+file; `--proxy` and `--tor` together are an error. A broken file is an error for the commands that connect, not a
+reason to connect directly (delete it to go back to direct connections); `key`, `verify`, `release` and `trust` never
+read it.
+
+- **What is routed.** Every relay connection (WebSocket, `ws://` and `wss://`) and, in `install`, the download of
+  the APK with its redirects. `install` is the only command with a second host (the asset's `url`); it goes through
+  the same tunnel.
+- **How.** A SOCKS5 CONNECT with the host name sent as a domain name (address type 3): the proxy resolves it, so
+  no DNS query leaves this machine and none is made by it. TLS (`wss://`, `https://`) is then run end to end to
+  that host name, with the certificate chain and host name verified as always.
+- **Only `socks5h://host:port`** is accepted (port 1080 if left out; no user name or password: only the "no
+  authentication" method is spoken). `socks5://` (the client resolves the name itself, which would leak it) and
+  `http://` proxies are refused with an error before anything is contacted.
+- **No silent fallback.** If the proxy cannot be reached (or is not SOCKS5, or wants authentication) the command
+  fails with an error and nothing is sent in the clear to the relay or the download host. A proxy that refuses one
+  relay (host unreachable, ...) only leaves that relay out, as an unreachable relay always did.
+- **Which path is used** with a proxy is said once on stderr, before the first connection: `revive-market:
+  connecting via socks5h://127.0.0.1:9050 (the proxy resolves host names)`. A direct connection (no proxy
+  configured) prints nothing, exactly as before. Messages are on stderr, so `--json` output stays one document.
+
+What it hides: your **IP address** from the relays and from the download host (they see the Tor exit, not you), and
+the lookup of their names from your network. What it does not hide: the **app ids you ask for** are still in the
+`REQ` filters the relays receive (and the app id and author in `install`), so a relay can still log what was
+asked, and what you publish or review is public and signed with your key whatever the route. Traffic to a Tor
+entry guard is visible to your network (that you use Tor, not what for). Timing and the size of the APK can still
+single out a download. With more than one relay in the list, they all see the same Tor exit unless Tor builds
+separate circuits for them: do not take `--tor` as unlinkability between your requests. The tests run against a
+fake SOCKS5 server, not against a real Tor.
 
 ### Trust
 
@@ -173,7 +216,11 @@ trust help with that choice: see "Reviews and trust" below.
 `Sec-WebSocket-Accept`, masked client frames, 7/16/64-bit lengths, continuation frames, ping answered with pong,
 close handshake, a deadline per operation, frames over 4 MiB refused) and the NIP-01 client messages: `EVENT`
 waiting for `OK`, and `REQ` collecting `EVENT` until `EOSE` (or `CLOSED`, `NOTICE`, the time limit) and then
-`CLOSE`.
+`CLOSE`. `WebSocket` and `Relay` take an optional `proxy="socks5h://host:port"`: the SOCKS5 client (RFC 1928,
+"no authentication" method only, command CONNECT) sends the relay's host name as a domain name (address type 3),
+so the proxy does the DNS lookup and this machine never does, and `wss://` then runs TLS to that host name over
+the tunnel with `ssl.create_default_context()`. `parse_proxy` refuses every other URL; `ProxyError` (a
+`RelayError`) is a proxy that cannot be used. Without a proxy the code path is the one it always was.
 
 ## Install
 
@@ -205,9 +252,11 @@ revive-market install APP_ID [--author NPUB_OR_HEX] [--relay URL ...] [--grant G
    path and keeps it, also when the installation fails.
 
 Only the relays in the relay list and the asset's own `url` (and what it redirects to) are contacted. The download
-ignores the proxy variables of the environment (`http_proxy`, `https_proxy`, ...): it connects to the host in the
-`url` directly, so no proxy host is contacted either (Tor support is still not built). The
-download host learns your IP address and which file you asked for, as any web server would. The signature, the hash
+ignores the proxy variables of the environment (`http_proxy`, `https_proxy`, ...): without `--proxy`, `--tor` or a
+proxy file it connects to the host in the `url` directly. With one of them (see "Tor and proxies") the download,
+the redirects included, goes through the same SOCKS5 tunnel as the relay connections, and the host name of the
+`url` is resolved by the proxy, not here. The download host learns your IP address (the proxy's exit address with
+Tor) and which file you asked for, as any web server would. The signature, the hash
 and the size say that the file is the one the author published; they do not say that the author is who you think
 it is (see "Trust").
 
@@ -305,8 +354,8 @@ when the user, or someone the user trusts, vouches for it by following it. The c
 often "none" for an app nobody you trust has reviewed, and it is only as good as the keys you chose. The
 breakdown shows how many reviews were left out so that the user can see that, instead of a number that hides it.
 
-Not built: Tor (relays learn your IP address and the app you ask about), Lightning. The phone UI is the "Market
-app" below. See "Not built yet" below.
+Not built: hiding the app you ask about from the relays (Tor hides your IP address, see "Tor and proxies"),
+Lightning. The phone UI is the "Market app" below. See "Not built yet" below.
 
 ## Search
 
@@ -538,7 +587,8 @@ What it checks, and what it does not:
 - Writing reviews and update checks in the Market app (it browses, shows the personal score, installs and sets
   permissions, see "Market app"); the command line has `review`, `search`, `install` and the `--json` output.
 - A global index of apps: Nostr has none (see "Search"); no local cache of what the relays returned.
-- Tor (or any proxy) for relay connections: relays see your IP address today.
+- Hiding which apps you ask for: `--tor` hides your IP address from the relays and the download host, not the app
+  ids in your queries (see "Tor and proxies").
 - Lightning payments to developers.
 - Reproducible-build attestations. The author of an app is still the user's decision, made with `--author`.
 - A web of trust beyond two steps, importing a follow list into the trust list, reviews of a single release (a
