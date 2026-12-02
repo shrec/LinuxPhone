@@ -408,6 +408,18 @@
         <translation>Bluetooth</translation>
     </message>
     <message>
+        <source>Location</source>
+        <translation>მდებარეობა</translation>
+    </message>
+    <message>
+        <source>position found</source>
+        <translation>პოზიცია ნაპოვნია</translation>
+    </message>
+    <message>
+        <source>searching...</source>
+        <translation>ძებნა...</translation>
+    </message>
+    <message>
         <source>Display</source>
         <translation>ეკრანი</translation>
     </message>
@@ -612,6 +624,61 @@
     <message>
         <source>no devices, try scan</source>
         <translation>მოწყობილობები ვერ მოიძებნა, სცადე ძებნა</translation>
+    </message>
+</context>
+<context>
+    <name>LocationPage</name>
+    <message>
+        <source>on</source>
+        <translation>ჩართულია</translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation>გამორთულია</translation>
+    </message>
+    <message>
+        <source>location unavailable</source>
+        <translation>მდებარეობა მიუწვდომელია</translation>
+    </message>
+    <message>
+        <source>location off</source>
+        <translation>მდებარეობა გამორთულია</translation>
+    </message>
+    <message>
+        <source>searching for satellites...</source>
+        <translation>თანამგზავრების ძებნა...</translation>
+    </message>
+    <message>
+        <source>position found</source>
+        <translation>პოზიცია ნაპოვნია</translation>
+    </message>
+    <message>
+        <source>latitude: %1</source>
+        <translation>განედი: %1</translation>
+    </message>
+    <message>
+        <source>longitude: %1</source>
+        <translation>გრძედი: %1</translation>
+    </message>
+    <message>
+        <source>altitude: %1 m</source>
+        <translation>სიმაღლე: %1 მ</translation>
+    </message>
+    <message>
+        <source>accuracy: %1 m</source>
+        <translation>სიზუსტე: %1 მ</translation>
+    </message>
+    <message>
+        <source>accuracy unknown</source>
+        <translation>სიზუსტე უცნობია</translation>
+    </message>
+    <message>
+        <source>last fix: %1</source>
+        <translation>ბოლო განსაზღვრა: %1</translation>
+    </message>
+    <message>
+        <source>satellites: %1 in use, %2 in view</source>
+        <translation>თანამგზავრები: %1 გამოიყენება, %2 ხილვადია</translation>
     </message>
 </context>
 <context>

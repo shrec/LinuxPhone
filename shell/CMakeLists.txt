@@ -90,6 +90,11 @@ find_package(Qt6 REQUIRED COMPONENTS WaylandClient DBus LinguistTools)
 qt_add_executable(tst_bluetooth tests/tst_bluetooth.cpp system/bluetoothservice.cpp system/bluetoothservice.h)
 target_link_libraries(tst_bluetooth PRIVATE revive_system_linux Qt6::QmlIntegration Qt6::Test)
 add_test(NAME bluetooth COMMAND tst_bluetooth)
+# LocationService against the fake backend, and the pure NMEA / gps-raw parsing (locationparse.cpp is in
+# revive_system_core). Same shape as tst_bluetooth; the test points QSettings at a temp directory.
+qt_add_executable(tst_location tests/tst_location.cpp system/locationservice.cpp system/locationservice.h)
+target_link_libraries(tst_location PRIVATE revive_system_linux Qt6::QmlIntegration Qt6::Test)
+add_test(NAME location COMMAND tst_location)
 qt_add_executable(revive-shell src/main.cpp src/appmodel.cpp src/appmodel.h src/iconprovider.h
     src/androidapps.cpp src/androidapps.h
     src/toplevelmodel.cpp src/toplevelmodel.h
@@ -103,7 +108,8 @@ qt_add_qml_module(revive-shell
     qml/NotificationBanner.qml qml/BluetoothIcon.qml
     # Settings window and its pages; each file is a type of Revive.Shell by its file name
     qml/Settings.qml qml/settings/SettingsButton.qml qml/settings/SettingsSlider.qml
-    qml/settings/WifiPage.qml qml/settings/BluetoothPage.qml qml/settings/DisplayPage.qml qml/settings/SoundPage.qml
+    qml/settings/WifiPage.qml qml/settings/BluetoothPage.qml qml/settings/LocationPage.qml qml/settings/DisplayPage.qml
+    qml/settings/SoundPage.qml
     qml/settings/AppsPage.qml qml/settings/AppDetailPage.qml
     qml/settings/LockPage.qml qml/settings/LanguagePage.qml qml/settings/SystemPage.qml)
 # Translations: the .qm files are embedded under :/i18n (LanguageModel lists them).

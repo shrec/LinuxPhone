@@ -3,6 +3,7 @@
 #include <QList>
 #include <QString>
 #include "cellular.h"
+#include "locationparse.h"
 #include "status.h"
 #include "sysstats.h"
 #include "wifi.h"
@@ -242,4 +243,24 @@ public:
     virtual void forget(const QString &address) = 0;
     // The user's answer to a confirmation the backend asked for with onConfirmationRequested.
     virtual void confirmPairing(const QString &address, bool accept) = 0;
+};
+
+// Location: what the GNSS receiver of the device reports, as far as the front class needs it.
+struct LocationState {
+    bool available = false;      // a modem with GPS capability exists
+    LocationReading reading;     // the position (fix.valid == false without one) and the satellite counts
+};
+
+// Location backend. Everything is asynchronous and never throws: the state is pushed through `onState` after
+// start() and after every change, problems through `onError` ("what: reason"). Whether the user wants location
+// and what is shown live in the front class (locationservice.h).
+class LocationBackend {
+public:
+    virtual ~LocationBackend() = default;
+    virtual QString id() const = 0;
+    // Starts watching; call once. The handlers are called from the event loop.
+    virtual void start(std::function<void(const LocationState &state)> onState, std::function<void(const QString &error)> onError) = 0;
+    // The GNSS engine on (true) or off (false). The wish is kept: when the modem is not there yet it is applied
+    // as soon as it appears, and again if the modem comes back. While off the backend reports no fix.
+    virtual void setEnabled(bool on) = 0;
 };

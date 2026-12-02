@@ -27,19 +27,21 @@ QML                    Battery.percent, Display.percent, Wifi.bars, Modem.state 
 front class            BatteryService, SystemStatsService, DisplayService,  shell/system/*service.*
   |                    PowerService, KeysService, AudioService,
   |                    WifiService, ModemService, OrientationService,
-  |                    AmbientLightService, SensorsService, BluetoothService,
+  |                    AmbientLightService, SensorsService, BluetoothService, LocationService,
   |                    NotificationsService (a D-Bus server, no backend; its model is NotificationModel in shell/src)
   |                    QML_SINGLETON, Q_PROPERTYs, timers, throttling, change detection
 backend interface      BatteryBackend, SystemStatsBackend, DisplayBackend,  shell/system/backend.h
   |                    PowerBackend, KeysBackend, AudioBackend,
   |                    WifiBackend, ModemBackend, OrientationBackend,
-  |                    AmbientLightBackend, BluetoothBackend
+  |                    AmbientLightBackend, BluetoothBackend, LocationBackend
 backend                PowerSupplyBatteryBackend, ProcSystemStatsBackend    shell/system/backends.*
   |                    LogindDisplayBackend, LogindPowerBackend,            shell/system/linuxbackends.*
   |                    EvdevKeysBackend, WpctlAudioBackend,
   |                    IwdWifiBackend                                       shell/system/iwdbackend.*
   |                    ModemManagerBackend                                  shell/system/modembackend.*
   |                    BluezBluetoothBackend, FakeBluetoothBackend           shell/system/bluezbackend.*, fakebluetoothbackend.h
+  |                    ModemLocationBackend, FakeLocationBackend             shell/system/modemlocationbackend.*, fakelocationbackend.h
+  |                    (NMEA / gps-raw parsing: pure, locationparse.*)       shell/system/locationparse.*
   |                    SensorProxyBackend, SensorProxyLightBackend          shell/system/sensorproxybackend.*
   |                    IioDeviceReader (used by SensorsService)             shell/system/iioreader.*
   |                    picked by createBatteryBackend(profile) ...
@@ -162,6 +164,15 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `pair(address)`, `connectTo(address)`, `disconnectFrom(address)`, `forget(address)` | pair / connect / disconnect / remove a device |
 | | `confirmPairing(address, accept)` | answers the pairing agent's question |
 | | `confirmationRequested(address, name, passkey)`, `confirmationCancelled(address)` | signals of the pairing agent (passkey -1: only permission is asked): see "Bluetooth" below |
+| `Location` | `available` | a modem with GPS capability exists (ModemManager is running and the modem has `gps-raw` / `gps-nmea`) |
+| | `enabled` | the user's switch; **off by default**, kept in QSettings (`locationEnabled`) |
+| | `hasFix` | the coordinates are current |
+| | `latitude`, `longitude`, `altitude` | degrees / metres, `NaN` without a fix (altitude: also when unknown) |
+| | `accuracy` | horizontal error in metres, `-1` when unknown |
+| | `satellitesInUse`, `satellitesInView` | from NMEA, `-1` when unknown |
+| | `lastFixTime` | UTC time of the last fix (invalid date before the first one) |
+| | `lastError` | text of the last failed request, `""` otherwise |
+| | `setEnabled(bool)` | switch the GNSS receiver on / off (`gps-nmea` + `gps-raw` in ModemManager): see "Location" below |
 | `Orientation` | `available` | the device has an accelerometer |
 | | `orientation` | `normal`, `left-up`, `right-up`, `bottom-up`, `""` when unknown |
 | | `rotation` | screen rotation for it: 0, 90, 270 (180 for `bottom-up` only with `orientation.bottom_up`), -1 = keep the current one |
@@ -276,6 +287,81 @@ covers power, the discovery timeout (a short injected one, `setDiscoveryTimeoutM
 pair / connect / disconnect / forget, a confirmation that is accepted or rejected and reaches the backend, and a
 cancel. It needs neither BlueZ nor a D-Bus connection.
 
+### Location
+
+`Location` is the position of the phone from the GNSS receiver in the modem. It is built like `Bluetooth`: the
+front class `LocationService` (`shell/system/locationservice.*`) holds the properties, the backend
+(`LocationBackend` in `shell/system/backend.h`) is the transport. Settings > Location builds on it (see "The
+Settings window" below). Measured on the Mi A2 (2026-12-02): `mmcli -m any --location-status` lists
+`3gpp-lac-ci`, `gps-raw`, `gps-nmea`, `agps-msa`, `agps-msb` and assistance `xtra`; after enabling `gps-nmea` and
+`gps-raw` the sentences arrive (`$GPGSA,A,1,...`, `$GPGGA,,,,,,0,...` while there is no fix indoors).
+
+```qml
+Switch { checked: Location.enabled; onToggled: Location.setEnabled(checked) }
+Text { text: Location.hasFix ? Location.latitude.toFixed(5) + ", " + Location.longitude.toFixed(5) : "searching..." }
+```
+
+| member | meaning |
+| --- | --- |
+| `available` | a modem with GPS capability (`gps-raw` or `gps-nmea` in the Location interface's `Capabilities`) exists; `false` without ModemManager, without a modem or without GPS |
+| `enabled` | the user's switch. **Off by default** and remembered across restarts in `QSettings` (`revive/shell`, `locationEnabled`). It is the wish, not what the modem reports: it stays `true` while the modem is away and is applied when it comes back |
+| `hasFix` | the position below is current. `false` while searching, while off and while unavailable |
+| `latitude`, `longitude` | degrees (south and west negative); `NaN` without a fix |
+| `altitude` | metres above sea level; `NaN` when unknown (NMEA GGA or gps-raw give it) |
+| `accuracy` | estimated horizontal error in metres, `-1` when unknown. From NMEA the receiver gives no error figure, so it is estimated as HDOP x 5 m (`kNmeaMetresPerHdop`) |
+| `satellitesInUse`, `satellitesInView` | from NMEA: GGA's count (else the satellites named by GSA) and GSV's totals summed over the constellations; `-1` when no sentence says (also while searching without any, and while off) |
+| `lastFixTime` | UTC time of the latest fix (the receiver's own time, else the moment it was first seen); an invalid date before the first fix. It stays while the fix is lost and is cleared when location is turned off |
+| `lastError` | text of the last failed request (`"setup: <message> (<error name>)"`), `""` otherwise. Technical, not translated. Every `setEnabled` clears it first |
+| `setEnabled(bool)` | turns location on or off and remembers it. On enables `gps-nmea` and `gps-raw` in ModemManager, off disables them again. Off also drops the position, the satellite counts and the time at once. Asking for the state it already has does nothing |
+| `changed()`, `lastErrorChanged()` | signals; `changed()` covers everything but `lastError`, and is only emitted when a value differs |
+
+Privacy: the GNSS engine only runs while the user has location on. A shell that never had it turned on never
+touches the receiver (not even to switch it off at startup: another client such as geoclue may be using it),
+and while the switch is off the service keeps and shows no coordinates, whatever the modem does.
+
+ModemManager backend (`modemmanager`, `shell/system/modemlocationbackend.*`, QtDBus on the system bus, part of
+`revive_system_linux`):
+
+- **Asynchronous.** Every call is a `QDBusPendingCallWatcher`; no `QDBusInterface`, nothing waits for a reply.
+- **Reading.** One `GetManagedObjects` on `org.freedesktop.ModemManager1` finds the first modem with an
+  `org.freedesktop.ModemManager1.Modem.Location` interface (`Capabilities`, `Enabled`, `SignalsLocation`,
+  `Location`). After that `PropertiesChanged` of that interface updates the cache live (ModemManager emits it about
+  once a second while it signals locations); `InterfacesAdded` / `InterfacesRemoved` and ModemManager (re)starting
+  read everything again (debounced 250 ms); a 30 s timer only catches a missed signal.
+- **Switching.** `setEnabled(true)` calls `Location.Setup(enabled | gps-raw | gps-nmea, signal_location = true)`
+  on the modem; `setEnabled(false)` calls it without the two GPS bits. Other sources (`3gpp-lac-ci`...) keep
+  their state. The wish is held by the backend: while the modem is not there it is applied the moment it appears
+  (and again when it comes back); the shell hands the remembered wish over when `Location` is created.
+- **Authorization.** `Setup` needs polkit's approval; the shell runs as the phone user in the active session, which
+  polkit allows (as for Wi-Fi). A refusal (or any other D-Bus error) is reported once in `lastError` and not retried
+  until the next `setEnabled` or until the modem comes back; it never blocks.
+- **Data.** The `Location` property is `a{uv}`: source bit 2 (`gps-raw`) is `a{sv}` with `latitude`, `longitude`,
+  `altitude`, `utc-time`; bit 4 (`gps-nmea`) is the NMEA sentences as one string. Both are parsed by the pure
+  functions of `shell/system/locationparse.*`; the raw fix wins, NMEA fills in altitude, accuracy and the satellites.
+
+The parsing (`locationparse.h`, Qt6::Core only, in `revive_system_core`): `parseNmea(text)` reads GGA (fix when
+quality > 0, altitude, satellites in use, HDOP), RMC (fix when status is `A`, the date), GSA (satellites named,
+HDOP) and GSV (satellites in view, per constellation: the count repeats in every message of a talker, so it is
+taken once per talker and summed); a sentence whose `*HH` checksum is wrong, that is cut off or not NMEA is
+ignored; `parseGpsRaw(map)` needs a latitude and a longitude; `parseGpsTime` reads ISO 8601 (also the basic
+`20261212T100000Z` form) and NMEA `hhmmss.ss`; `mergeLocation(raw, nmea)` combines the two. Coordinates are
+validated (`4807.038,N` is 48.1173 degrees; 61 minutes, a latitude above 90 or a wrong hemisphere are rejected).
+
+**Fake.** `FakeLocationBackend` (`shell/system/fakelocationbackend.h`, header-only, in `revive_system_core`) has
+no receiver and needs no D-Bus: it applies every request at once, reports nothing while the engine is off, keeps the
+wish across the modem going away (`setAvailable(false)` / `true`) and has hooks to simulate a reading
+(`simulateReading`) and a refused request (`failNextWith`). `tst_location` uses it. On a machine without
+ModemManager, `REVIVE_LOCATION_BACKEND=fake` makes the shell use it with a canned open-sky reading once the
+switch is on; `modemmanager` (the default) or an empty value gives ModemManager, an unknown value warns and falls
+back. There is no `device.json` key for the Location backend yet (`DeviceProfile` does not have one).
+
+Tests: `tst_location` (Linux only, because it compiles `locationservice.cpp` next to `revive_system_linux`)
+covers the parsing (checksums, coordinates, fix, no fix, satellites from GSA and GSV, bad sentences, gps-raw,
+time formats, merging) and the service against the fake backend (off by default and the receiver untouched, on
+and off reaching the backend, a fix appearing / moving / lost, searching with satellites only, no modem, a refused
+request in `lastError`, the switch remembered across restarts). It points `QSettings` at a temporary directory
+and needs neither ModemManager nor a D-Bus connection.
+
 ### The Settings window
 
 `shell/qml/Settings.qml` is a full-screen window like the dashboard (`Main.qml` owns it: layer-shell top layer,
@@ -290,6 +376,7 @@ refuses) and locking closes it. It reads only `Revive.System`:
 | --- | --- | --- |
 | Wi-Fi | `WifiPage.qml` | `Wifi`: switch, scan, the network list, passphrase entry, forget (`Wifi.active` is set while Settings or the shade is open) |
 | Bluetooth | `BluetoothPage.qml` | `Bluetooth`: switch, scan, paired devices (connect, disconnect, forget), found devices (pair). The pairing question (`confirmationRequested` -> yes / no -> `confirmPairing`; `confirmationCancelled` removes it) is asked by `Settings.qml` over every page, and a pending one is refused when Settings closes or the phone locks |
+| Location | `LocationPage.qml` | `Location`: the switch (off by default), "searching for satellites..." or the coordinates with the accuracy and the time of the last fix, the satellites in use / in view, `lastError`. `Settings.qml` reads `Location.enabled` when it is created, so a switch left on is applied to the modem soon after the shell starts |
 | Display | `DisplayPage.qml` | `Display` brightness with `AmbientLight.autoBrightness`, `Orientation.locked`, `ThemeModel` |
 | Sound | `SoundPage.qml` | `Audio.volume`, `Audio.setVolume` |
 | Lock screen | `LockPage.qml` | `LockPin` (set, change, remove with the same lockout handling as before) |
@@ -565,4 +652,4 @@ without a display. The QML module itself (`revive_system`) is only built with th
 | --- | --- |
 | other sensors (proximity, magnetometer, gyroscope, ADCs) | `Sensors` lists and reads them (below); there is no dedicated singleton per sensor, the accelerometer is `Orientation`, the light sensor is `AmbientLight` |
 | notifications | done: `Notifications` serves `org.freedesktop.Notifications` (see "Notifications" above); no do-not-disturb, no inline reply, no notification sounds yet |
-| GPS | not implemented yet |
+| GPS | done: `Location` (the modem's GNSS receiver through ModemManager, see "Location" above); no map, no geoclue client API, no A-GPS assistance data yet |

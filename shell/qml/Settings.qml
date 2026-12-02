@@ -14,7 +14,8 @@ Item {
     property bool active: false
     // The phone is locked: Settings is closed by Main.qml then; this also keeps the PIN page from loading.
     property bool locked: false
-    // The open page: "" (the list), "wifi", "bluetooth", "display", "sound", "apps", "lock", "language" or "system".
+    // The open page: "" (the list), "wifi", "bluetooth", "location", "display", "sound", "apps", "lock", "language"
+    // or "system".
     property string page: ""
     // Settings > Apps: the app whose page is open (launcher app id), "" for the list of apps. A page change
     // goes back to the list; the back control goes from the app to the list first.
@@ -75,12 +76,17 @@ Item {
     onActiveChanged: if (!active) { page = ""; btAnswer(false) }
     onLockedChanged: if (locked) { page = ""; btAnswer(false) }
 
-    readonly property var sectionIds: ["wifi", "bluetooth", "display", "sound", "apps", "lock", "language", "system"]
+    readonly property var sectionIds: ["wifi", "bluetooth", "location", "display", "sound", "apps", "lock", "language", "system"]
+
+    // Reading Location here creates the singleton when Settings is created (not when its page is first
+    // opened), so a switch that was left on is applied to the modem right after the shell starts.
+    readonly property bool locationOn: Location.enabled
 
     function title(section) {
         switch (section) {
         case "wifi": return qsTr("Wi-Fi")
         case "bluetooth": return qsTr("Bluetooth")
+        case "location": return qsTr("Location")
         case "display": return qsTr("Display")
         case "sound": return qsTr("Sound")
         case "apps": return qsTr("Apps")
@@ -104,6 +110,11 @@ Item {
                 : !Bluetooth.powered ? qsTr("off")
                 : Bluetooth.connectedName !== "" ? Bluetooth.connectedName
                 : qsTr("not connected")
+        case "location":
+            return !Location.available ? qsTr("unavailable")
+                : !Location.enabled ? qsTr("off")
+                : Location.hasFix ? qsTr("position found")
+                : qsTr("searching...")
         case "display":
             return Display.available ? Display.percent + "%" : qsTr("unavailable")
         case "sound":
@@ -219,6 +230,7 @@ Item {
         active: root.page !== "" && !(root.page === "lock" && root.locked)
         sourceComponent: root.page === "wifi" ? wifiPage
             : root.page === "bluetooth" ? bluetoothPage
+            : root.page === "location" ? locationPage
             : root.page === "display" ? displayPage
             : root.page === "sound" ? soundPage
             : root.page === "apps" ? appsPage
@@ -230,6 +242,7 @@ Item {
 
     Component { id: wifiPage; WifiPage {} }
     Component { id: bluetoothPage; BluetoothPage {} }
+    Component { id: locationPage; LocationPage {} }
     Component { id: displayPage; DisplayPage {} }
     Component { id: soundPage; SoundPage {} }
     Component { id: appsPage; AppsPage { appId: root.appId; onAppRequested: (selected) => root.appId = selected } }
