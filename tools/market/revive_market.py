@@ -16,6 +16,8 @@
     revive-market reviews APP_ID --author NPUB [--relay URL ...] [--depth 1|2] [--json]
     revive-market install APP_ID [--author NPUB] [--relay URL ...] [--grant GROUP[,GROUP]] [--sdk-int N]
                           [--keep APK_PATH]
+    revive-market updates [--relay URL ...] [--json]
+    revive-market upgrade APP_ID|--all [--relay URL ...] [--sdk-int N]
 
 The events use the NIP-82 (Software Applications) kinds and tag names Zapstore publishes: an asset (3063),
 a release (30063) and an app (32267). release, verify, key and trust work offline; publish, fetch, review and
@@ -26,7 +28,11 @@ A review is a NIP-22 comment (1111) on the app event with a rating tag (revive's
 scores them with your web of trust (wot.py): the keys in $XDG_CONFIG_HOME/revive-market/trust and your own key
 first, the keys they follow second, everyone else listed but never counted. There is no global rating.
 install is fetch, the trust score line of reviews, a download of the asset's url (the one host besides the relays
-that is contacted) checked against the asset's sha256 and size, and `revive-android install` for a verified APK.
+that is contacted) checked against the asset's sha256 and size, and `revive-android install` for a verified APK;
+a successful install is recorded in $XDG_DATA_HOME/revive-market/installed.json (default
+~/.local/share/revive-market/installed.json). updates asks the relays for each recorded app's newest release by the
+recorded author and lists the ones with a higher version_code (a relay failure is reported, never "no update");
+upgrade installs it with the same grants, and refuses another author or another APK signing certificate.
 search lists the app events (32267) the asked relays hold, the newest per (author, d), your trusted authors first;
 it only sees what those relays hold (Nostr has no global index). With TEXT it also sends each relay a separate
 NIP-50 query (a relay without NIP-50 answers CLOSED, which costs nothing), and it leaves out apps whose author
@@ -460,7 +466,7 @@ def relay_list(flags):
 
 
 TOR_PROXY = "socks5h://127.0.0.1:9050"  # what --tor means: the Tor daemon's default SOCKS port on this machine
-NETWORK_COMMANDS = ("publish", "fetch", "search", "review", "reviews", "install")  # the commands that connect
+NETWORK_COMMANDS = ("publish", "fetch", "search", "review", "reviews", "install", "updates", "upgrade")  # the commands that connect
 _route = {"proxy": None, "announced": False}
 
 
@@ -1200,8 +1206,20 @@ def remove_quietly(path):
 def cmd_install(args):
     android = revive_android_command()  # fail before downloading anything
     out, pub = fetch_release(args, "install")
+    return install_release(args, android, out, pub)
+
+
+def install_release(args, android, out, pub, pinned=None):
+    """Download the asset of `out` ([asset, release, app] from fetch_release), verify it and run `revive-android
+    install`; on success record the app in installed.json. `pinned` is the installed.json record of an upgrade: the
+    author and the APK's signing certificate must be the recorded ones, else nothing is installed. Returns the exit
+    status of revive-android."""
     asset = out[0]
     author = nostr.npub_encode(bytes.fromhex(pub))
+    if pinned is not None and pub != pinned["author"]:
+        raise MarketError("refusing to upgrade %s: the release is by %s, the installed version by %s; an update "
+                          "must come from the same author" % (
+                              args.app_id, author, nostr.npub_encode(bytes.fromhex(pinned["author"]))))
     try:  # information, not a gate: no reviews, no roots or no relay all still install
         result, _asked, roots = collect_reviews(pub, args.app_id, args.relay, args.timeout, 2)
         trust = score_line(result, roots, 2)
@@ -1232,9 +1250,13 @@ def cmd_install(args):
             for p in problems:
                 sys.stderr.write("FAIL: %s\n" % p)
             raise MarketError("the download does not match the release: nothing was installed")
-        print("verified: sha256 %s, %d bytes match the release" % file_digest(temp))
+        sha256, size = file_digest(temp)
+        print("verified: sha256 %s, %d bytes match the release" % (sha256, size))
         for note in notes:
             print("note: %s" % note)
+        certificates = found_certificates(temp)
+        if pinned is not None:
+            check_same_app(pinned, temp, certificates)
         apk = temp
         if keep:
             try:
@@ -1250,11 +1272,267 @@ def cmd_install(args):
         sys.stdout.flush()
         sys.stderr.flush()
         try:
-            return subprocess.call(command)
+            status = subprocess.call(command)
         except OSError as e:
             raise MarketError("cannot run revive-android: %s" % e)
+        if status == 0:
+            record_install(args, asset, pub, apk, sha256, certificates)
+        return status
     finally:
         remove_quietly(temp)  # gone after a failure or an install; already moved when --keep named a path
+
+
+# ---------------------------------------------------------------- installed apps, updates, upgrades
+
+def installed_path():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return Path(base) / "revive-market" / "installed.json"
+
+
+def load_installed():
+    """{package: record} from installed.json; {} when nothing was installed yet. A file that cannot be read is an
+    error and never an empty list: writing a new one over it would lose what was installed."""
+    path = installed_path()
+    try:
+        with open(str(path), encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise MarketError("cannot read %s: %s (repair it or move it away)" % (path, e))
+    if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+        raise MarketError("%s is not a JSON object of installed apps (repair it or move it away)" % path)
+    return data
+
+
+def save_installed(data):
+    """Write installed.json atomically: a temporary file in the same folder, flushed to disk, then renamed over it,
+    so a reader (or a crash) sees the old file or the new one, never half of one."""
+    path = installed_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp = tempfile.mkstemp(prefix=".installed-", suffix=".tmp", dir=str(path.parent))
+    except OSError as e:
+        raise MarketError("cannot write %s: %s" % (path, e))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=True, indent=2, sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, str(path))
+    except OSError as e:
+        remove_quietly(temp)
+        raise MarketError("cannot write %s: %s" % (path, e))
+    except BaseException:
+        remove_quietly(temp)
+        raise
+
+
+def found_certificates(apk):
+    """The signing certificates actually found in the APK: [] when none can be read (an untrusted file)."""
+    try:
+        return sorted(set(apk_certificates(apk)))
+    except MarketError:
+        raise
+    except Exception:
+        return []
+
+
+def asset_version_code(asset):
+    """The asset's version_code tag as an int, or None when it has none or it is not a number."""
+    values = tag_values(asset, "version_code")[:1]
+    if values and values[0].isascii() and values[0].isdigit():
+        return int(values[0])
+    return None
+
+
+def record_install(args, asset, pub, apk, sha256, certificates):
+    """Remember a successful install in installed.json, keyed by the Android package. Never fails the install: a
+    problem is reported on stderr (the app then gets no updates)."""
+    try:
+        info = read_apk_info(apk)  # what the APK itself says; the asset's tags when the manifest cannot be read
+    except MarketError:
+        info = None
+    package = info["package"] if info else (tag_values(asset, "i") or [None])[0]
+    version = info["version"] if info else (tag_values(asset, "version") or [None])[0]
+    version_code = info["version_code"] if info else asset_version_code(asset)
+    if not package or version is None or version_code is None:
+        sys.stderr.write("revive-market: warning: installed, but the release names no package, version or "
+                         "version_code, so it is not recorded and will get no updates\n")
+        return
+    record = {"app_id": args.app_id, "author": pub, "version": version, "version_code": version_code,
+              "sha256": sha256, "certificates": certificates, "sdk_int": args.sdk_int,
+              "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    try:
+        installed = load_installed()
+        before = installed.get(package)
+        if before and (before.get("author") != pub or before.get("certificates") != certificates):
+            sys.stderr.write("revive-market: note: %s was installed from another author or with another signing "
+                             "certificate before; the record now follows this one\n" % package)
+        installed[package] = record
+        save_installed(installed)
+    except MarketError as e:
+        sys.stderr.write("revive-market: warning: installed, but not recorded (%s); it will get no updates\n" % e)
+        return
+    print("recorded %s %s (version_code %d) in %s" % (package, version, version_code, installed_path()))
+
+
+def check_same_app(record, apk, certificates):
+    """Refuse (MarketError) an upgrade APK that is not the recorded app: another signing certificate, another
+    package, or not a newer version. The author was checked before. A different certificate is exactly what a
+    stolen relay or a new key would bring, so it is never accepted here: to replace the app on purpose, remove it
+    (revive-android remove) and install the new one."""
+    recorded = sorted(set(record.get("certificates") or []))
+    if not certificates or certificates != recorded:
+        raise MarketError(
+            "refusing to upgrade %s: the APK is signed with certificate %s but the installed version with %s; an "
+            "update must keep the signing certificate. If you mean to replace the app, remove it (revive-android "
+            "remove) and install the new one" % (record["app_id"], ", ".join(certificates) or "(none readable)",
+                                                  ", ".join(recorded) or "(none recorded)"))
+    try:
+        info = read_apk_info(apk)
+    except MarketError:
+        return  # no readable manifest: the signed release tags were all there is to go on
+    if info["package"] != record["package"]:
+        raise MarketError("refusing to upgrade %s: the APK is the package %s, the installed app is %s" % (
+            record["app_id"], info["package"], record["package"]))
+    if info["version_code"] <= record["version_code"]:
+        raise MarketError("refusing to upgrade %s: the APK has version_code %d, not newer than the installed %d" % (
+            record["app_id"], info["version_code"], record["version_code"]))
+
+
+def record_problem(record):
+    """Why an installed.json record cannot be used (a string), or None."""
+    if not isinstance(record.get("app_id"), str) or not record["app_id"]:
+        return "the record has no app_id"
+    author = record.get("author")
+    if not isinstance(author, str) or not is_sha256_hex(author):
+        return "the record has no author key"
+    code = record.get("version_code")
+    if not isinstance(code, int) or isinstance(code, bool):
+        return "the record has no version_code"
+    certificates = record.get("certificates", [])
+    if not isinstance(certificates, list) or not all(isinstance(c, str) for c in certificates):
+        return "the record's certificates are not a list"
+    return None
+
+
+def newest_release(args, package, record):
+    """(events, author hex, version_code) of the newest release the recorded author published for the recorded
+    app id. MarketError when the relays cannot say."""
+    problem = record_problem(record)
+    if problem:
+        raise MarketError(problem)
+    ask = argparse.Namespace(app_id=record["app_id"], author=record["author"], relay=args.relay,
+                             timeout=args.timeout, json=True)
+    events, pub = fetch_release(ask, "update")
+    if pub != record["author"]:
+        raise MarketError("the release is by %s, not by the recorded author; an update must come from the same "
+                          "author" % nostr.npub_encode(bytes.fromhex(pub)))
+    code = asset_version_code(events[0])
+    if code is None:
+        raise MarketError("the newest release has no version_code")
+    return events, pub, code
+
+
+def cmd_updates(args):
+    installed = load_installed()
+    found, failed, checked = [], [], 0
+    for package in sorted(installed):
+        record = installed[package]
+        try:
+            events, pub, code = newest_release(args, package, record)
+        except MarketError as e:  # reported, and never to be mistaken for "no update"
+            sys.stderr.write("revive-market: %s: cannot check for an update: %s\n" % (package, e))
+            failed.append({"package": package, "app_id": record.get("app_id"), "error": str(e)})
+            continue
+        checked += 1
+        if code > record["version_code"]:
+            found.append({"package": package, "app_id": record["app_id"],
+                          "author": record["author"], "installed_version": record.get("version"),
+                          "installed_version_code": record["version_code"],
+                          "available_version": (tag_values(events[0], "version") or [None])[0],
+                          "available_version_code": code})
+    if args.json:
+        emit_json({"updates": found, "checked": checked, "failed": failed})
+    else:
+        for u in found:
+            print("%s  %s (%d) -> %s (%d)  by %s" % (
+                u["package"], u["installed_version"], u["installed_version_code"], u["available_version"],
+                u["available_version_code"], nostr.npub_encode(bytes.fromhex(u["author"]))))
+        print("%d update(s) available, %d app(s) checked%s" % (
+            len(found), checked, ", %d could not be checked" % len(failed) if failed else ""))
+    return 1 if failed else 0
+
+
+def parse_granted(text):
+    """The groups of the "Granted:" line of `revive-android permissions PACKAGE`. This is revive-android's text
+    format (out_groups in tools/atl/revive_android.py): "Granted: network, files", or "Granted: none"; if that
+    format changes, this is the one function to change."""
+    for line in text.splitlines():
+        if line.startswith("Granted:"):
+            names = [n.strip() for n in line[len("Granted:"):].split(",")]
+            return [n for n in names if n and n != "none"]
+    raise MarketError("revive-android permissions printed no 'Granted:' line")
+
+
+def installed_grants(android, package):
+    """The groups currently granted to the installed `package`, read from revive-android."""
+    try:
+        done = subprocess.run(android + ["permissions", package], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True)
+    except OSError as e:
+        raise MarketError("cannot run revive-android: %s" % e)
+    if done.returncode != 0:
+        raise MarketError("cannot read the grants of %s: %s" % (package, done.stderr.strip() or done.stdout.strip()))
+    return parse_granted(done.stdout)
+
+
+def upgrade_one(args, android, package, record):
+    """Upgrade one recorded app; returns an exit status."""
+    events, pub, code = newest_release(args, package, record)
+    if code <= record["version_code"]:
+        print("%s is up to date (version_code %d)" % (package, record["version_code"]))
+        return 0
+    grants = installed_grants(android, package)  # kept as they are: the reinstall starts from the groups in the APK
+    sdk_int = args.sdk_int if args.sdk_int is not None else record.get("sdk_int")
+    print("upgrading %s: %s (%d) -> %s (%d), keeping grants: %s" % (
+        package, record.get("version"), record["version_code"], (tag_values(events[0], "version") or ["?"])[0], code,
+        ", ".join(grants) or "none"))
+    ask = argparse.Namespace(app_id=record["app_id"], author=record["author"], relay=args.relay,
+                             timeout=args.timeout, grant=grants, sdk_int=sdk_int, keep=None, json=False)
+    return install_release(ask, android, events, pub, pinned=dict(record, package=package))
+
+
+def cmd_upgrade(args):
+    if bool(args.app_id) == bool(args.all):
+        raise MarketError("name one APP_ID or give --all")
+    installed = load_installed()
+    if args.all:
+        targets = sorted(installed)
+    else:
+        targets = sorted(p for p, r in installed.items() if args.app_id in (p, r.get("app_id")))
+        if not targets:
+            raise MarketError("%s is not in %s: install it with revive-market install first" % (
+                args.app_id, installed_path()))
+        if len(targets) > 1:
+            raise MarketError("%s matches several installed packages (%s)" % (args.app_id, ", ".join(targets)))
+    if not targets:
+        print("nothing is recorded in %s" % installed_path())
+        return 0
+    android = revive_android_command()  # fail before contacting anything
+    status = 0
+    for package in targets:
+        try:
+            result = upgrade_one(args, android, package, installed[package])
+        except MarketError as e:
+            if not args.all:
+                raise
+            sys.stderr.write("revive-market: %s: %s\n" % (package, e))
+            result = 1
+        status = status or result
+    return status
 
 
 # ---------------------------------------------------------------- command line
@@ -1377,6 +1655,20 @@ def build_parser():
     sea.add_argument("--json", action="store_true", help="print one JSON document on stdout, messages on stderr")
     sea.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
     sea.set_defaults(func=cmd_search)
+    upd = sub.add_parser("updates", help="list the installed apps whose author published a newer version")
+    upd.add_argument("--relay", action="append", metavar="URL", help="a relay (repeatable); replaces the relay list")
+    upd.add_argument("--json", action="store_true", help="print one JSON document on stdout, messages on stderr")
+    upd.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
+    upd.set_defaults(func=cmd_updates)
+    upg = sub.add_parser("upgrade", help="install the newer version of an installed app (same author, same "
+                                         "signing certificate, same grants)")
+    upg.add_argument("app_id", nargs="?", metavar="APP_ID")
+    upg.add_argument("--all", action="store_true", help="upgrade every installed app that has a newer version")
+    upg.add_argument("--relay", action="append", metavar="URL", help="a relay (repeatable); replaces the relay list")
+    upg.add_argument("--sdk-int", type=positive_int, metavar="N",
+                     help="the SDK_INT the app sees (default: the one recorded at install, if any)")
+    upg.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay or download operation")
+    upg.set_defaults(func=cmd_upgrade)
     for name in NETWORK_COMMANDS:  # also accepted after the command (`install APP --tor`); SUPPRESS keeps a value given before it
         add_proxy_options(sub.choices[name], argparse.SUPPRESS)
     return parser

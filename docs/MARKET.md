@@ -267,6 +267,62 @@ finds the other modules next to it, and `revive-port` at `/usr/lib/revive/revive
 to end against the fake relay, a local http server and a stub for `revive-android`, and runs build.sh's install
 commands into a temporary root (Linux only).
 
+## Updates
+
+```
+revive-market updates [--relay URL ...] [--timeout SECONDS] [--json]
+revive-market upgrade APP_ID | --all [--relay URL ...] [--sdk-int N] [--timeout SECONDS]
+```
+
+**What is recorded.** After a successful `install` (`revive-android install` exited 0) the app is written to
+`$XDG_DATA_HOME/revive-market/installed.json` (default `~/.local/share/revive-market/installed.json`), a JSON
+object keyed by the Android package. Each record holds `app_id`, `author` (the hex key), `version`,
+`version_code`, `sha256` (of the APK), `certificates` (the sha256 of the signing certificates found in the APK
+itself, the same reader `install` uses, not what the asset claims), `sdk_int` (`null` unless `--sdk-int` was
+given) and `installed_at` (UTC). Nothing about the relays is stored. The file is replaced atomically (a
+temporary file in the same folder, flushed, then renamed), so a crash leaves the old file or the new one. A file
+that cannot be read is never overwritten: `install` then says on stderr that the app was not recorded, and
+`updates` fails. Installing a package again replaces its record. A failed install records nothing.
+
+**The rule.** An update must come from the **same author key** and carry the **same APK signing certificate** as
+the installed version. Both are needed: the author key says who published the release, the certificate is what
+Android itself ties an app to. Without the second one a relay (or whoever holds it) could not forge an author, but
+a new key, or a stolen one, could still replace an app; without the first any signed APK would do. An update from
+another author, signed with another certificate (or with none that can be read, or with none recorded), or with a
+`version_code` that is not newer, is refused, and nothing is installed. To replace an app on purpose, remove it
+(`revive-android remove`) and `install` the new one: that is a choice you make, not something an update does.
+
+**`updates`** asks the relays for the newest release of each recorded app by the *recorded author* (the same
+fetch and checks as `install`) and lists the apps whose `version_code` is higher than the recorded one. A release
+by another author is never looked at; an app that is not newer is not listed. A relay that cannot answer, or
+a release that does not pass `verify` or has no `version_code`, is reported on stderr
+(`PACKAGE: cannot check for an update: ...`) and the app is skipped; it is never shown as "no update", and the
+exit status is 1 when any app could not be checked. Text output is one line per update and a summary.
+
+With `--json`, stdout is exactly one document and every message goes to stderr:
+
+```
+{"updates": [{"package": "com.example.app", "app_id": "com.example.app", "author": "<hex>",
+              "installed_version": "1.0", "installed_version_code": 1,
+              "available_version": "2.0", "available_version_code": 2}],
+ "checked": 1,
+ "failed": [{"package": "com.example.other", "app_id": "com.example.other", "error": "..."}]}
+```
+
+`checked` is the number of apps whose newest release was read, `failed` the ones that could not be checked
+(empty when all could).
+
+**`upgrade APP_ID`** (the package or the app id) or **`upgrade --all`** runs the install path for the newer
+release: download, sha256 and size check, certificate check against the asset, and then the rule above against
+the recorded author and certificates, before `revive-android install` runs. The grants are kept: the groups on
+the `Granted:` line of `revive-android permissions PACKAGE` (that is revive-android's text format; one function
+parses it) are passed as `--grant`, and the `--sdk-int` recorded at install is reused unless `--sdk-int` is given.
+On success `installed.json` is updated; on failure (a refusal, a failed `revive-android`) it keeps the old record.
+An app that is already current prints `up to date`. With `--all` a refusal for one app is reported on stderr and
+the others go on; the exit status is 1 if any failed. `updates` and `upgrade` accept `--proxy`/`--tor` like
+`install` (see "Tor and proxies"). `tools/market/test_update.py` covers it against the fake relay, a local http
+server and a stub `revive-android`.
+
 ## Reviews and trust
 
 Trust is personal (docs/VISION.md): a rating counts by who gave it, first the keys the user trusts, then the keys
@@ -620,7 +676,8 @@ What it checks, and what it does not:
 ## Not built yet
 
 - Writing reviews and update checks in the Market app (it browses, shows the personal score, installs and sets
-  permissions, see "Market app"); the command line has `review`, `search`, `install` and the `--json` output.
+  permissions, see "Market app"); the command line has `review`, `search`, `install`, `updates`, `upgrade` and the
+  `--json` output.
 - A global index of apps: Nostr has none (see "Search"); no local cache of what the relays returned.
 - Hiding which apps you ask for: `--tor` hides your IP address from the relays and the download host, not the app
   ids in your queries (see "Tor and proxies").
