@@ -1,0 +1,349 @@
+#!/usr/bin/python3
+"""revive-market: describe an app release as signed Nostr events that anyone can verify.
+
+    revive-market key new [--force]
+    revive-market key show
+    revive-market release APK --url URL [--channel main] [--summary TEXT] [--name NAME]
+                          [--license SPDX] [--repository URL] [-o FILE]
+    revive-market verify FILE.json [--apk APK]
+
+The events use the NIP-82 (Software Applications) kinds and tag names Zapstore publishes: an asset (3063),
+a release (30063) and an app (32267). Nothing is sent anywhere: no relays yet. The secret key lives in
+$XDG_CONFIG_HOME/revive-market/key (default ~/.config/revive-market/key), mode 0600, and is never printed.
+Python 3 standard library only. See docs/MARKET.md.
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SYSTEM_PORT = "/usr/lib/revive/revive_port.py"  # installed next to revive-android by build.sh
+REPO_PORT = HERE.parent / "revive-port" / "revive-port.py"  # a checkout
+SYSTEM_NOSTR = "/usr/lib/revive/nostr.py"
+
+KIND_ASSET, KIND_RELEASE, KIND_APP = 3063, 30063, 32267
+KIND_NAMES = {KIND_ASSET: "asset", KIND_RELEASE: "release", KIND_APP: "app"}
+PLATFORM = "android-arm64-v8a"  # ATL runs arm64 and Java-only APKs on revive
+APK_MIME = "application/vnd.android.package-archive"
+
+
+class MarketError(Exception):
+    """A user-facing error: printed without a traceback, exit status 1."""
+
+
+def _load_module(name, paths):
+    for path in paths:
+        if os.path.isfile(path):
+            spec = importlib.util.spec_from_file_location(name, str(path))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise MarketError("%s not found (looked at %s)" % (name, ", ".join(str(p) for p in paths)))
+
+
+nostr = _load_module("nostr", (HERE / "nostr.py", SYSTEM_NOSTR))
+
+
+def load_port():
+    """revive-port's parser, loaded with importlib: the installed copy, else the one in the checkout."""
+    return _load_module("revive_port", (SYSTEM_PORT, REPO_PORT))
+
+
+# ---------------------------------------------------------------- keys
+
+def key_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base) / "revive-market" / "key"
+
+
+def new_secret():
+    while True:
+        secret = os.urandom(32)
+        if 1 <= nostr.int_from_bytes(secret) <= nostr.N - 1:
+            return secret
+
+
+def write_key(path, secret, force):
+    """Write the hex secret key with mode 0600 from the first byte (POSIX). Refuses to replace a key
+    unless `force`."""
+    # 0700 for the directory on POSIX; on Windows Python turns a mode into an ACL, the profile is already private
+    path.parent.mkdir(mode=0o700 if os.name == "posix" else 0o777, parents=True, exist_ok=True)
+    data = (secret.hex() + "\n").encode("ascii")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    target = path
+    if path.exists():
+        if not force:
+            raise MarketError("%s exists; --force replaces the key (the old one is lost for good)" % path)
+        target = path.with_name(path.name + ".new")
+        if target.exists():
+            target.unlink()
+    try:
+        fd = os.open(str(target), flags, 0o600)
+    except FileExistsError:
+        raise MarketError("%s exists; --force replaces the key" % path)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    if os.name == "posix":
+        os.chmod(str(target), 0o600)
+    if target != path:
+        os.replace(str(target), str(path))
+
+
+def load_secret():
+    path = key_path()
+    try:
+        text = path.read_text(encoding="ascii").strip()
+    except OSError:
+        raise MarketError("no key at %s (revive-market key new)" % path)
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        sys.stderr.write("revive-market: warning: %s is readable by others; chmod 600 it\n" % path)
+    try:
+        secret = nostr.nsec_decode(text) if text.startswith("nsec1") else bytes.fromhex(text)
+        nostr.pubkey_from_secret(secret)
+    except ValueError:
+        raise MarketError("%s does not hold a valid secret key" % path)
+    return secret
+
+
+def cmd_key_new(args):
+    path = key_path()
+    secret = new_secret()
+    write_key(path, secret, args.force)
+    print("key written to %s (mode 0600, never printed)" % path)
+    print(nostr.npub_encode(nostr.pubkey_from_secret(secret)))
+    return 0
+
+
+def cmd_key_show(args):
+    pub = nostr.pubkey_from_secret(load_secret())
+    print("npub: %s" % nostr.npub_encode(pub))
+    print("hex:  %s" % pub.hex())
+    return 0
+
+
+# ---------------------------------------------------------------- APK
+
+def read_apk_info(apk):
+    """{package, version, version_code, min_sdk or None, label or None} from the APK's binary manifest."""
+    port = load_port()
+    try:
+        with zipfile.ZipFile(apk) as z:
+            root = port.parse_axml(z.read("AndroidManifest.xml"))
+        package = root["attrs"].get("package")
+        version = root["attrs"].get("versionName")
+        version_code = root["attrs"].get("versionCode")
+        sdk = next((c["attrs"] for c in root["children"] if c["tag"] == "uses-sdk"), {})
+        application = next((c["attrs"] for c in root["children"] if c["tag"] == "application"), {})
+        min_sdk = port.to_int(sdk.get("minSdkVersion"), None)
+    except Exception as e:  # an untrusted file: a truncated manifest can fail anywhere in the parser
+        raise MarketError("cannot read the manifest of %s: %s" % (apk, e))
+    if not isinstance(package, str) or not package:
+        raise MarketError("the manifest of %s has no package name" % apk)
+    if not isinstance(version, str) or not version or version.startswith("@"):
+        raise MarketError("the manifest of %s has no readable versionName" % apk)
+    if not isinstance(version_code, int) or isinstance(version_code, bool):
+        raise MarketError("the manifest of %s has no readable versionCode" % apk)
+    label = application.get("label")
+    if not isinstance(label, str) or label.startswith("@") or not label.strip():
+        label = None  # a resource reference: the strings live in resources.arsc, which is not read
+    return {"package": package, "version": version, "version_code": version_code,
+            "min_sdk": min_sdk, "label": label}
+
+
+def file_digest(path):
+    """(sha256 hex, size in bytes) of a file, read in chunks."""
+    h, size = hashlib.sha256(), 0
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+                size += len(chunk)
+    except OSError as e:
+        raise MarketError("cannot read %s: %s" % (path, e))
+    return h.hexdigest(), size
+
+
+# ---------------------------------------------------------------- release
+
+def build_events(secret, info, sha256, size, filename, url, channel="main", summary=None, name=None,
+                 license_id=None, repository=None, created_at=None):
+    """[asset, release, app] signed events. The tag names are the ones Zapstore's relay parses."""
+    created_at = int(time.time()) if created_at is None else created_at
+    package, version = info["package"], info["version"]
+    asset_tags = [["i", package], ["x", sha256], ["version", version], ["f", PLATFORM], ["url", url],
+                  ["m", APK_MIME], ["size", str(size)], ["version_code", str(info["version_code"])],
+                  ["filename", filename]]
+    if info.get("min_sdk") is not None:
+        asset_tags.append(["min_platform_version", str(info["min_sdk"])])
+    asset = nostr.sign_event(secret, KIND_ASSET, asset_tags, "", created_at)  # Zapstore rejects asset content
+    release = nostr.sign_event(secret, KIND_RELEASE,
+                               [["d", "%s@%s" % (package, version)], ["i", package], ["version", version],
+                                ["c", channel], ["e", asset["id"]]], "", created_at)
+    app_tags = [["d", package], ["name", name or info.get("label") or package], ["f", PLATFORM]]
+    for tag, value in (("summary", summary), ("license", license_id), ("repository", repository)):
+        if value:
+            app_tags.append([tag, value])
+    app = nostr.sign_event(secret, KIND_APP, app_tags, "", created_at)
+    return [asset, release, app]
+
+
+def cmd_release(args):
+    if not os.path.isfile(args.apk):
+        raise MarketError("%s is not a file" % args.apk)
+    secret = load_secret()
+    info = read_apk_info(args.apk)
+    sha256, size = file_digest(args.apk)
+    events = build_events(secret, info, sha256, size, os.path.basename(args.apk), args.url,
+                          channel=args.channel, summary=args.summary, name=args.name,
+                          license_id=args.license, repository=args.repository)
+    text = json.dumps(events, ensure_ascii=False, indent=2) + "\n"
+    if args.output:
+        with open(args.output, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        sys.stderr.write("wrote %d events to %s\n" % (len(events), args.output))
+    else:
+        sys.stdout.write(text)
+    sys.stderr.write("%s@%s signed by %s\n" % (info["package"], info["version"],
+                                                nostr.npub_encode(bytes.fromhex(events[0]["pubkey"]))))
+    return 0
+
+
+# ---------------------------------------------------------------- verify
+
+def tag_values(event, name):
+    tags = event.get("tags") if isinstance(event, dict) else None
+    if not isinstance(tags, list):
+        return []
+    return [t[1] for t in tags if isinstance(t, list) and len(t) >= 2 and t[0] == name and isinstance(t[1], str)]
+
+
+def verify_events(events, apk=None):
+    """Every problem found, as messages; an empty list means the release holds together."""
+    if not isinstance(events, list):
+        return ["the file must hold a JSON array of events"]
+    problems = []
+    objects = [e for e in events if isinstance(e, dict)]
+    for i, event in enumerate(events):
+        kind = event.get("kind") if isinstance(event, dict) else None
+        name = KIND_NAMES.get(kind) if isinstance(kind, int) else None  # a list or dict kind is unhashable
+        label = "event %d (%s)" % (i, name or "kind %s" % kind)
+        problems += ["%s: %s" % (label, p) for p in nostr.check_event(event)]
+    found = {}
+    for kind, name in KIND_NAMES.items():
+        matching = [e for e in objects if e.get("kind") == kind]
+        if len(matching) != 1:
+            problems.append("expected exactly one %s event (kind %d), found %d" % (name, kind, len(matching)))
+        found[name] = matching[0] if len(matching) == 1 else None
+    pubkeys = sorted({str(e.get("pubkey")) for e in objects})
+    if len(pubkeys) > 1:
+        problems.append("the events are signed by different keys: %s" % ", ".join(pubkeys))
+    if not all(found.values()):
+        return problems
+    asset, release, app = found["asset"], found["release"], found["app"]
+
+    def need(event, label, name):
+        values = tag_values(event, name)
+        if not values:
+            problems.append("%s: missing tag '%s'" % (label, name))
+        return values
+
+    a_i, a_x, a_version, a_f = (need(asset, "asset", n) for n in ("i", "x", "version", "f"))
+    r_d, r_i, r_version, _r_c, r_e = (need(release, "release", n) for n in ("d", "i", "version", "c", "e"))
+    p_d, _p_name, _p_f = (need(app, "app", n) for n in ("d", "name", "f"))
+    if tag_values(asset, "d"):
+        problems.append("asset: must not have a 'd' tag")
+    if asset.get("content"):
+        problems.append("asset: content must be empty")
+    if a_x and not (len(a_x[0]) == 64 and all(c in "0123456789abcdef" for c in a_x[0])):
+        problems.append("asset: tag 'x' is not a lowercase sha256 hex")
+    if r_i and p_d and r_i[0] != p_d[0]:
+        problems.append("release i (%s) != app d (%s)" % (r_i[0], p_d[0]))
+    if r_i and a_i and r_i[0] != a_i[0]:
+        problems.append("release i (%s) != asset i (%s)" % (r_i[0], a_i[0]))
+    if r_d and r_i and r_version and r_d[0] != "%s@%s" % (r_i[0], r_version[0]):
+        problems.append("release d (%s) != '<i>@<version>' (%s@%s)" % (r_d[0], r_i[0], r_version[0]))
+    if r_e and asset.get("id") not in r_e:
+        problems.append("release has no e tag naming the asset id %s" % asset.get("id"))
+    elif not r_e:
+        pass  # already reported as a missing tag
+    if a_version and r_version and a_version[0] != r_version[0]:
+        problems.append("asset version (%s) != release version (%s)" % (a_version[0], r_version[0]))
+    if apk is not None:
+        try:
+            sha256, size = file_digest(apk)
+        except MarketError as e:
+            problems.append(str(e))
+        else:
+            if a_x and a_x[0] != sha256:
+                problems.append("APK sha256 %s does not match asset x %s" % (sha256, a_x[0]))
+            sizes = tag_values(asset, "size")
+            if not sizes:
+                problems.append("asset: missing tag 'size' (cannot compare with the APK)")
+            elif sizes[0] != str(size):
+                problems.append("APK size %d does not match asset size %s" % (size, sizes[0]))
+    return problems
+
+
+def cmd_verify(args):
+    try:
+        with open(args.file, encoding="utf-8") as f:
+            events = json.load(f)
+    except (OSError, ValueError) as e:
+        raise MarketError("cannot read %s: %s" % (args.file, e))
+    problems = verify_events(events, args.apk)
+    if problems:
+        for p in problems:
+            sys.stderr.write("FAIL: %s\n" % p)
+        return 1
+    release = next(e for e in events if e["kind"] == KIND_RELEASE)
+    print("OK: %d events signed by %s, release %s" % (
+        len(events), nostr.npub_encode(bytes.fromhex(release["pubkey"])), tag_values(release, "d")[0]))
+    return 0
+
+
+# ---------------------------------------------------------------- command line
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="revive-market", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    key = sub.add_parser("key", help="manage the signing key")
+    key_sub = key.add_subparsers(dest="key_command", required=True)
+    new = key_sub.add_parser("new", help="create a secret key; prints the npub")
+    new.add_argument("--force", action="store_true", help="replace an existing key")
+    new.set_defaults(func=cmd_key_new)
+    show = key_sub.add_parser("show", help="print npub and hex public key (never the secret)")
+    show.set_defaults(func=cmd_key_show)
+    rel = sub.add_parser("release", help="sign asset, release and app events for an APK")
+    rel.add_argument("apk")
+    rel.add_argument("--url", required=True, help="where the APK can be downloaded")
+    rel.add_argument("--channel", default="main")
+    rel.add_argument("--summary")
+    rel.add_argument("--name")
+    rel.add_argument("--license", help="SPDX identifier")
+    rel.add_argument("--repository", help="source repository URL")
+    rel.add_argument("-o", "--output", help="write the JSON here instead of stdout")
+    rel.set_defaults(func=cmd_release)
+    ver = sub.add_parser("verify", help="check a release file; exit 0 only when everything holds")
+    ver.add_argument("file")
+    ver.add_argument("--apk", help="also check sha256 and size against this APK")
+    ver.set_defaults(func=cmd_verify)
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except MarketError as e:
+        sys.stderr.write("revive-market: %s\n" % e)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
