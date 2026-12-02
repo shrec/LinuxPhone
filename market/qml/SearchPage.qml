@@ -15,6 +15,8 @@ Page {
         field.focus = false
         page.forceActiveFocus()
         Qt.inputMethod.hide()
+        // phosh-osk-stevia ignores Qt's request: ask it directly over D-Bus
+        if (page.backend) page.backend.hideKeyboard()
     }
     function submitSearch(query) {
         page.backend.search(query)

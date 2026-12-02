@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 project(revive-market-app LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus Gui Qml Test)
 qt_standard_project_setup(REQUIRES 6.5)
 # The tests drive MarketBackend through market/tests/fake-tool.py.
 find_package(Python3 COMPONENTS Interpreter)
@@ -37,7 +37,7 @@ if(TARGET Qt6::Quick AND TARGET Qt6::QuickControls2)
     SOURCES ${MARKET_BACKEND_SOURCES}
     QML_FILES qml/Main.qml qml/Colors.qml qml/Card.qml qml/SearchPage.qml qml/AppPage.qml)
   target_include_directories(revive_marketui PUBLIC src)
-  target_link_libraries(revive_marketui PUBLIC Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+  target_link_libraries(revive_marketui PUBLIC Qt6::Core Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 
   qt_add_executable(revive-market-app src/main.cpp)
   target_link_libraries(revive-market-app PRIVATE revive_marketui revive_marketuiplugin
@@ -53,7 +53,7 @@ enable_testing()
 if(Python3_FOUND)
   qt_add_executable(tst_marketbackend tests/tst_marketbackend.cpp ${MARKET_BACKEND_SOURCES})
   target_include_directories(tst_marketbackend PRIVATE src)
-  target_link_libraries(tst_marketbackend PRIVATE Qt6::Core Qt6::QmlIntegration Qt6::Test)
+  target_link_libraries(tst_marketbackend PRIVATE Qt6::Core Qt6::DBus Qt6::QmlIntegration Qt6::Test)
   target_compile_definitions(tst_marketbackend PRIVATE
     FAKE_PYTHON="${Python3_EXECUTABLE}"
     FAKE_TOOL="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-tool.py")

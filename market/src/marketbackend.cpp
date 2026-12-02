@@ -3,6 +3,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QProcess>
 
 // ---------------------------------------------------------------- the search model
@@ -252,6 +255,19 @@ void MarketBackend::setError(const QString &e)
 }
 
 void MarketBackend::clearError() { setError(QString()); }
+
+void MarketBackend::hideKeyboard()
+{
+    // Same call as shell/src/osk.cpp. No isServiceRegistered() check: it blocks. A missing bus gives an
+    // invalid pending call and a missing service an error reply that nobody reads; neither is a problem.
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected()) return;
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("sm.puri.OSK0"), QStringLiteral("/sm/puri/OSK0"), QStringLiteral("sm.puri.OSK0"),
+        QStringLiteral("SetVisible"));
+    msg << false;
+    bus.asyncCall(msg);
+}
 
 void MarketBackend::setRunning(int delta)
 {

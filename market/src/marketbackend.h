@@ -91,6 +91,9 @@ public:
     Q_INVOKABLE void grant(const QString &package, const QString &group);
     Q_INVOKABLE void revoke(const QString &package, const QString &group);
     Q_INVOKABLE void clearError();
+    // Asks the on-screen keyboard (phosh-osk-stevia, sm.puri.OSK0 on the session bus) to hide: Qt's
+    // inputMethod.hide() does not close it. Asynchronous; does nothing when the bus or the service is missing.
+    Q_INVOKABLE void hideKeyboard();
 
     // Pure parsers, public so the tests can reach them. On failure `error` is set to a readable text.
     static QList<MarketApp> parseSearch(const QByteArray &json, QString *error);

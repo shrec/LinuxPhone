@@ -575,6 +575,20 @@ private slots:
         QCOMPARE(again.first().first().toBool(), false);
         QVERIFY(!b.error().isEmpty());
     }
+
+    // No session bus or no sm.puri.OSK0 (the usual case on a dev machine and in CI): returns at once, no crash.
+    void hideKeyboardWithoutBusOrService()
+    {
+        MarketBackend b;
+        QElapsedTimer t;
+        t.start();
+        b.hideKeyboard();
+        b.hideKeyboard();
+        QVERIFY(t.elapsed() < 5000);
+        QTest::qWait(50);  // let a pending call's error reply (if any) arrive
+        QVERIFY(!b.busy());
+        QVERIFY(b.error().isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TstMarketBackend)
