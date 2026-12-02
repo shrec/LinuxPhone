@@ -1,12 +1,21 @@
 #include "marketbackend.h"
+#include <QByteArray>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusPendingCall>
+#include <QJsonParseError>
+#include <QJsonValue>
+#include <QLatin1Char>
+#include <QLatin1String>
 #include <QProcess>
+#include <QString>
+#include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
 
 // ---------------------------------------------------------------- the search model
 
@@ -212,6 +221,46 @@ bool MarketBackend::parsePermissions(const QString &text, QStringList *requested
         }
     }
     return found;
+}
+
+QVariantList MarketBackend::parseTrustList(const QByteArray &json, QString *error)
+{
+    const QString bad = tr("The market answered with something that is not a valid trust list");
+    QJsonDocument doc;
+    if (!parseDocument(json, &doc) || !doc.isObject() || !member(doc.object(), "keys").isArray()) {
+        *error = bad;
+        return {};
+    }
+    QVariantList list;
+    const QJsonArray rows = member(doc.object(), "keys").toArray();
+    for (const QJsonValue &v : rows) {
+        const QJsonObject o = v.toObject();
+        const QString npub = member(o, "npub").toString();
+        const QString hex = member(o, "hex").toString();
+        if (npub.isEmpty() && hex.isEmpty()) {
+            *error = bad;
+            return {};
+        }
+        QVariantMap m;
+        m.insert(QStringLiteral("npub"), npub.isEmpty() ? hex : npub);
+        m.insert(QStringLiteral("hex"), hex);
+        m.insert(QStringLiteral("note"), member(o, "note").toString());
+        list.append(m);
+    }
+    return list;
+}
+
+QVariantMap MarketBackend::parseKey(const QByteArray &json, QString *error)
+{
+    QJsonDocument doc;
+    if (!parseDocument(json, &doc) || !doc.isObject() || member(doc.object(), "npub").toString().isEmpty()) {
+        *error = tr("The market answered with something that is not a valid key");
+        return {};
+    }
+    QVariantMap m;
+    m.insert(QStringLiteral("npub"), member(doc.object(), "npub").toString());
+    m.insert(QStringLiteral("hex"), member(doc.object(), "hex").toString());
+    return m;
 }
 
 // ---------------------------------------------------------------- backend
@@ -437,6 +486,8 @@ void MarketBackend::loadApp(const QString &appId, const QString &authorHex)
         }
     }
     clearPermissions();
+    m_fetchJson.clear();
+    resetReview();
     run(DetailSlot, m_command,
         {QStringLiteral("fetch"), appId, QStringLiteral("--author"), authorHex, QStringLiteral("--json")},
         [this, appId, authorHex](const Result &r) {
@@ -445,6 +496,7 @@ void MarketBackend::loadApp(const QString &appId, const QString &authorHex)
                 emit appLoaded(false);
                 return;
             }
+            m_fetchJson = r.out;
             loadReviews(appId, authorHex, r.out);
         });
 }
@@ -580,4 +632,246 @@ void MarketBackend::checkInstalled(const QString &appId)
         }
         emit appLoaded(true);
     });
+}
+
+// ---------------------------------------------------------------- trust list, key, reviews
+
+static QString noKeyMessage()
+{
+    return MarketBackend::tr("You have no key yet. Create one to sign your reviews.");
+}
+
+// `trust add|remove KEY`; a key that starts with '-' is put after "--" so that it is never read as an option.
+static QStringList trustArgs(const char *verb, const QString &key)
+{
+    QStringList args{QStringLiteral("trust"), QLatin1String(verb)};
+    if (key.startsWith(QLatin1Char('-'))) args << QStringLiteral("--");
+    args << key;
+    return args;
+}
+
+void MarketBackend::trustList()
+{
+    // No clearError() here: pages ask for the list in the background, and that must not hide another error.
+    run(TrustListSlot, m_command, {QStringLiteral("trust"), QStringLiteral("list"), QStringLiteral("--json")},
+        [this](const Result &r) {
+            if (!r.ok) {
+                setError(r.error);
+                emit trustListFinished(false);
+                return;
+            }
+            QString e;
+            const QVariantList keys = parseTrustList(r.out, &e);
+            if (!e.isEmpty()) {
+                setError(e);
+                emit trustListFinished(false);
+                return;
+            }
+            m_trust = keys;
+            emit trustChanged();
+            emit trustListFinished(true);
+        });
+}
+
+void MarketBackend::trustAdd(const QString &npubOrHex) { editTrust(trustArgs("add", npubOrHex.trimmed())); }
+
+void MarketBackend::trustRemove(const QString &npubOrHex) { editTrust(trustArgs("remove", npubOrHex.trimmed())); }
+
+void MarketBackend::editTrust(const QStringList &args)
+{
+    // One edit at a time: the file is rewritten as a whole. The caller still gets its answer, so that a page
+    // never stays in its busy state.
+    if (m_proc[TrustEditSlot]) {
+        const QString message = tr("another change is still running");
+        setError(message);
+        emit trustEditFinished(false, message);
+        return;
+    }
+    clearError();
+    if (args.last().isEmpty()) {
+        const QString message = tr("Enter an npub or a hex key");
+        setError(message);
+        emit trustEditFinished(false, message);
+        return;
+    }
+    run(TrustEditSlot, m_command, args, [this](const Result &r) {
+        if (!r.ok) {
+            setError(r.error);
+            emit trustEditFinished(false, r.error);
+            return;
+        }
+        clearError();  // also the "another change is still running" of a second tap
+        emit trustEditFinished(true, QString());
+        trustList();
+        refreshReviews();  // the score of the loaded app depends on whom you trust
+    });
+}
+
+void MarketBackend::refreshReviews()
+{
+    if (m_app.isEmpty() || m_fetchJson.isEmpty()) return;
+    const QString appId = m_app.value(QStringLiteral("appId")).toString();
+    const QString authorHex = m_app.value(QStringLiteral("authorHex")).toString();
+    const int serial = m_loadSerial;
+    run(DetailSlot, m_command,
+        {QStringLiteral("reviews"), appId, QStringLiteral("--author"), authorHex, QStringLiteral("--json")},
+        [this, serial](const Result &r) {
+            if (serial != m_loadSerial) return;  // another app was opened since
+            if (!r.ok) {
+                setError(r.error);
+                return;
+            }
+            QString e;
+            QVariantMap detail = parseDetail(m_fetchJson, r.out, &e);
+            if (!e.isEmpty()) {
+                setError(e);
+                return;
+            }
+            detail.insert(QStringLiteral("npub"), m_app.value(QStringLiteral("npub")));
+            m_app = detail;
+            emit appChanged();
+        });
+}
+
+void MarketBackend::setKey(bool has, const QString &npub)
+{
+    if (m_keyKnown && m_hasKey == has && m_ownNpub == npub) return;
+    m_keyKnown = true;
+    m_hasKey = has;
+    m_ownNpub = npub;
+    emit keyChanged();
+}
+
+void MarketBackend::runKeyShow(std::function<void()> after)
+{
+    run(KeySlot, m_command, {QStringLiteral("key"), QStringLiteral("show"), QStringLiteral("--json")},
+        [this, after](const Result &r) {
+            // Any failure means "no key" here; revive-market says what is wrong when the user creates one.
+            bool has = false;
+            QString npub;
+            if (r.ok) {
+                QString e;
+                const QVariantMap key = parseKey(r.out, &e);
+                if (e.isEmpty()) {
+                    has = true;
+                    npub = key.value(QStringLiteral("npub")).toString();
+                }
+            }
+            setKey(has, npub);
+            emit keyChecked(has);
+            if (after) after();
+        });
+}
+
+void MarketBackend::checkKey()
+{
+    // A key that is being created is asked for by createKey itself when `key new` is done; a `key show` that
+    // overtakes it would only report "no key" and could finish after the real answer.
+    if (m_creatingKey) return;
+    setKeyError(QString());  // a page opening forgets the failure of an earlier `key new`
+    runKeyShow({});
+}
+
+void MarketBackend::createKey()
+{
+    if (m_creatingKey) return;  // the run that is going on emits keyCreated
+    m_creatingKey = true;
+    setKeyError(QString());
+    run(KeyCreateSlot, m_command, {QStringLiteral("key"), QStringLiteral("new")}, [this](const Result &r) {
+        if (!r.ok) {
+            m_creatingKey = false;
+            setKeyError(r.error);
+            emit keyCreated(false);
+            return;
+        }
+        runKeyShow([this] {
+            m_creatingKey = false;
+            if (!m_hasKey) {
+                setKeyError(tr("The key was created, but it could not be read back"));
+            } else if (!m_reviewing && m_reviewError == noKeyMessage()) {
+                // "You have no key yet" of a review that was refused is out of date now.
+                m_reviewError.clear();
+                emit reviewChanged();
+            }
+            emit keyCreated(m_hasKey);
+        });
+    });
+}
+
+void MarketBackend::setKeyError(const QString &e)
+{
+    if (e == m_keyError) return;
+    m_keyError = e;
+    emit keyErrorChanged();
+}
+
+void MarketBackend::resetReview()
+{
+    if (m_reviewing) return;  // a running review keeps its state, as a running install does
+    const bool hadLog = !m_reviewLog.isEmpty();
+    const bool changed = !m_reviewApp.isEmpty() || m_reviewSent || !m_reviewError.isEmpty();
+    m_reviewApp.clear();
+    m_reviewSent = false;
+    m_reviewError.clear();
+    m_reviewLog.clear();
+    if (hadLog) emit reviewLogChanged();
+    if (changed) emit reviewChanged();
+}
+
+void MarketBackend::finishReview(bool ok, const QString &error)
+{
+    m_reviewing = false;
+    m_reviewSent = ok;
+    m_reviewError = error;
+    emit reviewChanged();
+    emit reviewFinished(ok);
+}
+
+void MarketBackend::review(const QString &appId, const QString &authorHex, int rating, const QString &text)
+{
+    if (m_reviewing) return;
+    const bool hadLog = !m_reviewLog.isEmpty();
+    m_reviewLog.clear();
+    if (hadLog) emit reviewLogChanged();
+    m_reviewApp = appId;
+    m_reviewSent = false;
+    m_reviewError.clear();
+    if (rating < 1 || rating > 5) {
+        finishReview(false, tr("Choose 1 to 5 stars"));
+        return;
+    }
+    if (m_keyKnown && !m_hasKey) {  // known to be missing: do not even start the tool
+        finishReview(false, noKeyMessage());
+        return;
+    }
+    m_reviewing = true;
+    emit reviewChanged();
+    QStringList args{QStringLiteral("review"), appId, QStringLiteral("--author"), authorHex,
+                     QStringLiteral("--rating"), QString::number(rating)};
+    const QString t = text.trimmed();
+    if (!t.isEmpty()) {
+        if (t.startsWith(QLatin1Char('-'))) args << QStringLiteral("--text=") + t;  // not read as an option
+        else args << QStringLiteral("--text") << t;
+    }
+    run(ReviewSlot, m_command, args,
+        [this](const Result &r) {
+            if (r.ok) {
+                finishReview(true, QString());
+                refreshReviews();  // the new review is among the reviews of the loaded app, if you trust yourself
+                return;
+            }
+            QString message = r.error;
+            const QString last = m_reviewLog.section(QLatin1Char('\n'), -1).trimmed();
+            if (!last.isEmpty() && !message.contains(last)) message += QStringLiteral(": ") + last;
+            if (m_reviewLog.contains(QLatin1String("no key"), Qt::CaseInsensitive)) {
+                setKey(false, QString());
+                message = noKeyMessage();
+            }
+            finishReview(false, message);
+        },
+        [this](const QString &line) {
+            if (!m_reviewLog.isEmpty()) m_reviewLog += QLatin1Char('\n');
+            m_reviewLog += line;
+            emit reviewLogChanged();
+        });
 }

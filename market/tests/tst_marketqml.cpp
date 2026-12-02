@@ -57,6 +57,8 @@ private slots:
         qunsetenv("FAKE_TOOL_SCORE");
         qunsetenv("FAKE_TOOL_INSTALLED");
         qunsetenv("FAKE_TOOL_GATE");
+        qunsetenv("FAKE_TOOL_KEY_FILE");
+        qunsetenv("FAKE_TOOL_TRUST_FILE");
         // The app takes its commands from these, which is how the first search of the page reaches the fake.
         qputenv("REVIVE_MARKET_COMMAND", fakeCommandLine().toUtf8());
         qputenv("REVIVE_ANDROID_COMMAND", fakeCommandLine().toUtf8());
@@ -74,6 +76,8 @@ private slots:
         qunsetenv("REVIVE_ANDROID_COMMAND");
         qunsetenv("FAKE_TOOL_INSTALLED");
         qunsetenv("FAKE_TOOL_GATE");
+        qunsetenv("FAKE_TOOL_KEY_FILE");
+        qunsetenv("FAKE_TOOL_TRUST_FILE");
     }
 
     void mainLoadsAndTheFirstSearchHitsTheFake()
@@ -173,8 +177,76 @@ private slots:
         QVERIFY(waitFor(loaded));
         QCOMPARE(backend->app().value(QStringLiteral("hasScore")).toBool(), false);
         QCOMPARE(page->property("loaded").toBool(), true);
+        QCOMPARE(page->property("appReady").toBool(), false);  // this page has no author (pubkey): nothing to review
         QVERIFY2(m_warnings.isEmpty(), qPrintable(warningText()));
         qunsetenv("FAKE_TOOL_SCORE");
+    }
+
+    // The page of the trust list, and the trust and review parts of the app page, against the fake tool.
+    void trustPageAndTheReviewPartOfTheAppPageWork()
+    {
+        const QString trustFile = m_dir->filePath(QStringLiteral("trust"));
+        const QString trusted = QStringLiteral("npub1") + QString(58, QLatin1Char('e'));  // a reviewer of the fake
+        const QString stranger = QStringLiteral("npub1") + QString(58, QLatin1Char('r'));
+        {
+            QFile f(trustFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write((trusted + QLatin1Char('\n')).toUtf8());
+        }
+        qputenv("FAKE_TOOL_TRUST_FILE", trustFile.toUtf8());
+
+        m_engine->loadFromModule("Revive.Market", "Main");
+        QVERIFY2(!m_engine->rootObjects().isEmpty(), qPrintable(QStringLiteral("Main.qml did not load: ") + warningText()));
+        auto *backend = m_engine->rootObjects().first()->findChild<MarketBackend *>();
+        QVERIFY(backend);
+
+        QQmlComponent trustComponent(m_engine.get(), "Revive.Market", "TrustPage");
+        std::unique_ptr<QObject> trustPage(
+            trustComponent.createWithInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(backend)}}));
+        QVERIFY2(trustPage, qPrintable(trustComponent.errorString()));
+        QTRY_COMPARE_WITH_TIMEOUT(backend->trustKeys().size(), 1, 20000);  // the page asks for the list itself
+        QTRY_VERIFY_WITH_TIMEOUT(backend->hasKey(), 20000);                // and for the key
+        QTRY_VERIFY_WITH_TIMEOUT(!backend->busy(), 20000);
+
+        QQmlComponent appComponent(m_engine.get(), "Revive.Market", "AppPage");
+        std::unique_ptr<QObject> app(appComponent.createWithInitialProperties(
+            {{QStringLiteral("backend"), QVariant::fromValue(backend)},
+             {QStringLiteral("appId"), kApp},
+             {QStringLiteral("pubkey"), kAuthor}}));
+        QVERIFY2(app, qPrintable(appComponent.errorString()));
+        QSignalSpy loaded(backend, &MarketBackend::appLoaded);
+        backend->loadApp(kApp, kAuthor);
+        QVERIFY(waitFor(loaded));
+        QTRY_VERIFY_WITH_TIMEOUT(!backend->busy(), 20000);
+        QVERIFY(app->property("appReady").toBool());  // the loaded app is the one of this page: Send review may be on
+
+        auto call = [&](const char *function, const QString &key) {
+            QVariant result;
+            QMetaObject::invokeMethod(app.get(), function, Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, key));
+            return result.toBool();
+        };
+        QVERIFY(call("isTrusted", trusted));
+        QVERIFY(!call("isTrusted", stranger));
+        QVERIFY(!call("isTrusted", QString()));
+        QVERIFY(call("isOwn", backend->ownNpub()));  // your own key has no Trust/Untrust button
+        QVERIFY(!call("isOwn", trusted));
+
+        QSignalSpy listed(backend, &MarketBackend::trustListFinished);
+        backend->trustAdd(stranger);
+        QVERIFY(waitFor(listed));
+        QVERIFY(call("isTrusted", stranger));
+
+        // A sent review empties the form of its own page.
+        app->setProperty("rating", 4);
+        QSignalSpy sent(backend, &MarketBackend::reviewFinished);
+        backend->review(kApp, kAuthor, 4, QStringLiteral("works"));
+        QVERIFY(waitFor(sent));
+        QCOMPARE(sent.first().first().toBool(), true);
+        QCOMPARE(app->property("reviewMine").toBool(), true);
+        QCOMPARE(app->property("rating").toInt(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!backend->busy(), 20000);
+        QVERIFY(backend->error().isEmpty());
+        QVERIFY2(m_warnings.isEmpty(), qPrintable(warningText()));
     }
 };
 

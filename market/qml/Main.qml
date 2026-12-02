@@ -30,6 +30,14 @@ ApplicationWindow {
         }
     }
 
+    Component {
+        id: trustPageComponent
+        TrustPage {
+            backend: market
+            onBack: stack.pop()
+        }
+    }
+
     StackView {
         id: stack
         anchors.fill: parent
@@ -39,6 +47,7 @@ ApplicationWindow {
                 market.loadApp(appId, pubkey)
                 stack.push(appPageComponent, {"appId": appId, "pubkey": pubkey})
             }
+            onOpenTrust: stack.push(trustPageComponent)
         }
     }
 }

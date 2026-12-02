@@ -1,8 +1,15 @@
 #pragma once
+#include <QAbstractItemModel>
 #include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
 #include <QList>
+#include <QModelIndex>
 #include <QObject>
+#include <QString>
 #include <QStringList>
+#include <QVariant>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 #include <functional>
@@ -53,6 +60,15 @@ class MarketBackend : public QObject {
     Q_PROPERTY(QStringList requestedGroups READ requestedGroups NOTIFY permissionsChanged)
     Q_PROPERTY(QStringList grantedGroups READ grantedGroups NOTIFY permissionsChanged)
     Q_PROPERTY(QStringList unavailableGroups READ unavailableGroups NOTIFY permissionsChanged)
+    Q_PROPERTY(QVariantList trustKeys READ trustKeys NOTIFY trustChanged)
+    Q_PROPERTY(bool hasKey READ hasKey NOTIFY keyChanged)
+    Q_PROPERTY(QString ownNpub READ ownNpub NOTIFY keyChanged)
+    Q_PROPERTY(QString keyError READ keyError NOTIFY keyErrorChanged)
+    Q_PROPERTY(bool reviewing READ reviewing NOTIFY reviewChanged)
+    Q_PROPERTY(bool reviewSent READ reviewSent NOTIFY reviewChanged)
+    Q_PROPERTY(QString reviewAppId READ reviewAppId NOTIFY reviewChanged)
+    Q_PROPERTY(QString reviewError READ reviewError NOTIFY reviewChanged)
+    Q_PROPERTY(QString reviewLog READ reviewLog NOTIFY reviewLogChanged)
 public:
     explicit MarketBackend(QObject *parent = nullptr);
 
@@ -83,6 +99,20 @@ public:
     QStringList requestedGroups() const { return m_requested; }
     QStringList grantedGroups() const { return m_granted; }
     QStringList unavailableGroups() const { return m_unavailable; }
+    QVariantList trustKeys() const { return m_trust; }
+    // You have a key (`key show` found one). False also while that has not been asked yet.
+    bool hasKey() const { return m_hasKey; }
+    QString ownNpub() const { return m_ownNpub; }
+    // Why the last `key new` failed; independent of any review. Empty when none (or when a key was found since).
+    QString keyError() const { return m_keyError; }
+    bool reviewing() const { return m_reviewing; }
+    // The last review was sent (for reviewAppId()).
+    bool reviewSent() const { return m_reviewSent; }
+    // The app that reviewing/reviewSent/reviewError/reviewLog belong to; empty when none. A page shows them only
+    // when this is its own app.
+    QString reviewAppId() const { return m_reviewApp; }
+    QString reviewError() const { return m_reviewError; }
+    QString reviewLog() const { return m_reviewLog; }
 
     Q_INVOKABLE void search(const QString &text);
     Q_INVOKABLE void loadApp(const QString &appId, const QString &authorHex);
@@ -91,6 +121,22 @@ public:
     Q_INVOKABLE void grant(const QString &package, const QString &group);
     Q_INVOKABLE void revoke(const QString &package, const QString &group);
     Q_INVOKABLE void clearError();
+    // The people whose reviews count: `revive-market trust list --json`, then trustKeys. Errors go to error().
+    Q_INVOKABLE void trustList();
+    // `trust add|remove KEY` (an npub or 64 hex characters); on success the list (and the reviews of the loaded
+    // app, whose score changes with it) is reloaded. Errors go to error(). Ignored while another edit runs.
+    Q_INVOKABLE void trustAdd(const QString &npubOrHex);
+    Q_INVOKABLE void trustRemove(const QString &npubOrHex);
+    // `key show --json`: sets hasKey/ownNpub. A missing key is not an error. Does nothing while a key is being
+    // created (createKey asks again itself when it is done).
+    Q_INVOKABLE void checkKey();
+    // `key new` (never --force: an existing key is not replaced), then `key show`. It runs in a slot of its own, so
+    // that checkKey cannot kill it; a second call while it runs is ignored. keyCreated is emitted once per run.
+    // A failure goes to keyError(), not to a review.
+    Q_INVOKABLE void createKey();
+    // `review APP --author HEX --rating N [--text T]`. The tool signs with your key and publishes; its output
+    // lines stream into reviewLog while it runs. On success the reviews of the loaded app are reloaded.
+    Q_INVOKABLE void review(const QString &appId, const QString &authorHex, int rating, const QString &text);
     // Asks the on-screen keyboard (phosh-osk-stevia, sm.puri.OSK0 on the session bus) to hide: Qt's
     // inputMethod.hide() does not close it. Asynchronous; does nothing when the bus or the service is missing.
     Q_INVOKABLE void hideKeyboard();
@@ -100,6 +146,10 @@ public:
     static QVariantMap parseDetail(const QByteArray &fetchJson, const QByteArray &reviewsJson, QString *error);
     static bool parsePermissions(const QString &text, QStringList *requested, QStringList *granted,
                                  QStringList *unavailable);
+    // `trust list --json`: [{npub, hex, note}] (note is "" unless the tool gives one). Your own key is not in it.
+    static QVariantList parseTrustList(const QByteArray &json, QString *error);
+    // `key show --json`: {npub, hex}.
+    static QVariantMap parseKey(const QByteArray &json, QString *error);
 
 signals:
     void commandChanged();
@@ -118,6 +168,17 @@ signals:
     void appLoaded(bool ok);
     void installFinished(bool ok);
     void permissionsFinished(bool ok);
+    void trustChanged();
+    void keyChanged();
+    void keyErrorChanged();
+    void reviewChanged();
+    void reviewLogChanged();
+    void trustListFinished(bool ok);
+    // `error` is the readable reason when !ok (the same text as error()), empty on success.
+    void trustEditFinished(bool ok, const QString &error);
+    void keyChecked(bool hasKey);
+    void keyCreated(bool ok);
+    void reviewFinished(bool ok);
 
 private:
     // What a finished process left behind.
@@ -126,7 +187,9 @@ private:
         QByteArray out;
         QString error;  // readable, set when !ok
     };
-    enum Slot { SearchSlot, DetailSlot, InstallSlot, PermissionsSlot, SlotCount };
+    // KeyCreateSlot is apart from KeySlot: a `key show` (a page opening) must never kill a `key new` that runs.
+    enum Slot { SearchSlot, DetailSlot, InstallSlot, PermissionsSlot, TrustListSlot, TrustEditSlot, ReviewSlot, KeySlot,
+                KeyCreateSlot, SlotCount };
 
     // Runs base + args. `done` is called exactly once, also when the program cannot start. A newer run in the
     // same slot replaces a running one (the old one is killed and its `done` never called). `onLine`, when
@@ -147,11 +210,20 @@ private:
     void loadReviews(const QString &appId, const QString &authorHex, const QByteArray &fetchJson);
     // Last step of loadApp: `revive-android permissions APP` exiting 0 means the app is installed.
     void checkInstalled(const QString &appId);
+    // Reloads `reviews --json` of the loaded app and keeps everything else of it (after a review or a trust change).
+    void refreshReviews();
+    void editTrust(const QStringList &args);
+    void runKeyShow(std::function<void()> after);
+    void setKey(bool has, const QString &npub);
+    void setKeyError(const QString &e);
+    void resetReview();
+    void finishReview(bool ok, const QString &error);
 
     QStringList m_command{QStringLiteral("revive-market")};
     QStringList m_androidCommand{QStringLiteral("revive-android")};
     MarketAppModel *m_apps;
     QVariantMap m_app;
+    QByteArray m_fetchJson;  // `fetch --json` of the loaded app, kept so that the reviews can be reloaded alone
     QProcess *m_proc[SlotCount] = {};
     int m_loadSerial = 0;  // counts loadApp calls, so that a late "is it installed" answer can be dropped
     int m_running = 0;
@@ -163,4 +235,9 @@ private:
     QString m_log;
     QString m_permPackage;  // the package the permission lists were read for
     QStringList m_requested, m_granted, m_unavailable;
+    QVariantList m_trust;  // [{npub, hex, note}] from `trust list --json`
+    bool m_keyKnown = false, m_hasKey = false, m_creatingKey = false;
+    QString m_ownNpub, m_keyError;
+    bool m_reviewing = false, m_reviewSent = false;
+    QString m_reviewApp, m_reviewError, m_reviewLog;
 };

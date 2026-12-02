@@ -12,6 +12,10 @@ Page {
 
     readonly property var app: backend.app
     readonly property bool loaded: app.appId !== undefined
+    // The loaded app is the one this page was opened for (not a leftover of another app), so a review that is
+    // sent for appId/pubkey is a review of what the page shows.
+    readonly property bool appReady: loaded && appId !== "" && pubkey !== ""
+                                     && app.appId === appId && app.authorHex === pubkey
     // The install progress (log, error, "installing") is one state of the backend; it is this page's only when
     // it was started for this app. Another app's running install must not show here.
     readonly property bool mine: backend.installAppId === appId && appId !== ""
@@ -21,6 +25,25 @@ Page {
     readonly property bool installedHere: loaded && app.appId === appId && backend.appInstalled
     readonly property bool permissionsReady: installedHere && backend.permissionsPackage === appId
 
+    // The review being written: 1 to 5 stars, 0 while none is chosen. Like the install state, the state of a
+    // review (running, sent, failed) belongs to the app it was started for.
+    property int rating: 0
+    readonly property bool reviewMine: backend.reviewAppId === appId && appId !== ""
+    // The author of the app as an npub when the search listed one, else as hex.
+    readonly property string authorKey: app.npub ? app.npub : (app.authorHex ? app.authorHex : pubkey)
+
+    function isTrusted(key) {
+        const keys = backend.trustKeys ?? []
+        for (let i = 0; i < keys.length; i++)
+            if (key !== "" && (keys[i].npub === key || keys[i].hex === key)) return true
+        return false
+    }
+    // Your own key is always trusted and is not in the trust list: there is nothing to add or remove.
+    function isOwn(key) { return backend.hasKey && key !== "" && key === backend.ownNpub }
+    function toggleTrust(key) {
+        if (isTrusted(key)) backend.trustRemove(key)
+        else backend.trustAdd(key)
+    }
     function shortNpub(npub) { return npub.length > 16 ? npub.substring(0, 16) + "…" : npub }
     function formatSize(n) {
         if (!n) return qsTr("size unknown")
@@ -42,6 +65,21 @@ Page {
     Connections {
         target: page.backend
         function onInstallFinished(ok) { if (ok && page.mine) page.backend.permissions(page.appId) }
+        // A sent review is no longer in the form; a failed one stays, to be sent again.
+        function onReviewFinished(ok) {
+            if (ok && page.reviewMine) {
+                reviewText.clear()
+                page.rating = 0
+            }
+        }
+    }
+
+    // Who is trusted and whether there is a key are asked for when the page opens; the buttons follow them.
+    Component.onCompleted: {
+        if (backend) {
+            backend.trustList()
+            backend.checkKey()
+        }
     }
 
     Flickable {
@@ -88,10 +126,21 @@ Page {
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
                 }
-                Label {
-                    text: qsTr("by %1").arg(page.shortNpub(page.app.npub ? page.app.npub : page.pubkey))
-                    color: Colors.muted
+                RowLayout {
                     Layout.fillWidth: true
+                    spacing: 8
+                    Label {
+                        text: qsTr("by %1").arg(page.shortNpub(page.authorKey))
+                        color: Colors.muted
+                        Layout.fillWidth: true
+                    }
+                    Button {
+                        visible: page.authorKey !== "" && !page.isOwn(page.authorKey)
+                        text: page.isTrusted(page.authorKey) ? qsTr("Untrust") : qsTr("Trust")
+                        enabled: !page.backend.busy
+                        Layout.preferredHeight: Colors.touch
+                        onClicked: page.toggleTrust(page.authorKey)
+                    }
                 }
                 Label {
                     text: qsTr("Version %1 · %2").arg(page.app.version ?? "").arg(page.formatSize(page.app.size))
@@ -141,11 +190,22 @@ Page {
                             required property var modelData
                             Layout.fillWidth: true
                             spacing: 0
-                            Label {
-                                text: qsTr("%1  ·  %2 / 5").arg(page.shortNpub(review.modelData.npub)).arg(review.modelData.rating)
-                                color: Colors.muted
-                                font.pixelSize: 12
+                            RowLayout {
                                 Layout.fillWidth: true
+                                spacing: 8
+                                Label {
+                                    text: qsTr("%1  ·  %2 / 5").arg(page.shortNpub(review.modelData.npub)).arg(review.modelData.rating)
+                                    color: Colors.muted
+                                    font.pixelSize: 12
+                                    Layout.fillWidth: true
+                                }
+                                Button {
+                                    visible: !page.isOwn(review.modelData.npub)
+                                    text: page.isTrusted(review.modelData.npub) ? qsTr("Untrust") : qsTr("Trust")
+                                    enabled: !page.backend.busy
+                                    Layout.preferredHeight: Colors.touch
+                                    onClicked: page.toggleTrust(review.modelData.npub)
+                                }
                             }
                             Label {
                                 visible: review.modelData.text !== ""
@@ -154,6 +214,110 @@ Page {
                                 Layout.fillWidth: true
                             }
                         }
+                    }
+                }
+
+                // A review is signed by revive-market with your key and published to relays; nothing of that
+                // happens in this app.
+                Card {
+                    Label {
+                        text: qsTr("Write a review")
+                        font.pixelSize: 18
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        text: qsTr("Your review is signed with your key and published to relays, where anyone can read it.")
+                        color: Colors.muted
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    RowLayout {
+                        spacing: 6
+                        Layout.fillWidth: true
+                        Repeater {
+                            model: 5
+                            delegate: Button {
+                                id: star
+                                required property int index
+                                readonly property int value: index + 1
+                                text: qsTr("%1 ★").arg(value)
+                                highlighted: page.rating === value
+                                enabled: !page.backend.reviewing
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                Layout.preferredHeight: Colors.touch
+                                onClicked: page.rating = value
+                            }
+                        }
+                    }
+                    TextArea {
+                        id: reviewText
+                        placeholderText: qsTr("Say why (optional)")
+                        wrapMode: TextEdit.Wrap
+                        inputMethodHints: Qt.ImhNoPredictiveText
+                        enabled: !page.backend.reviewing
+                        Layout.fillWidth: true
+                        Layout.minimumHeight: 96
+                        Layout.preferredHeight: Math.max(96, implicitHeight)
+                        background: Rectangle {
+                            color: Colors.background
+                            radius: 6
+                        }
+                    }
+                    Label {
+                        visible: !page.backend.hasKey && !page.backend.busy
+                        text: qsTr("You have no key yet. A key signs your reviews; it is created on this phone and stays here.")
+                        color: Colors.muted
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Button {
+                        visible: !page.backend.hasKey && !page.backend.busy
+                        text: qsTr("Create a key")
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Colors.touch
+                        onClicked: page.backend.createKey()
+                    }
+                    // Why creating the key failed. It is the key's own error, not a review's.
+                    Label {
+                        visible: page.backend.keyError !== ""
+                        text: page.backend.keyError
+                        color: Colors.error
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                        Layout.fillWidth: true
+                    }
+                    Button {
+                        text: page.reviewMine && page.backend.reviewing ? qsTr("Sending…") : qsTr("Send review")
+                        enabled: page.rating >= 1 && page.appReady && page.backend.hasKey && !page.backend.reviewing
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Colors.touch
+                        onClicked: {
+                            reviewText.focus = false
+                            page.backend.hideKeyboard()
+                            page.backend.review(page.appId, page.pubkey, page.rating, reviewText.text)
+                        }
+                    }
+                    Label {
+                        visible: page.reviewMine && page.backend.reviewError !== ""
+                        text: page.backend.reviewError
+                        color: Colors.error
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        visible: page.reviewMine && page.backend.reviewSent
+                        text: qsTr("Your review was sent. The reviews above are reloaded.")
+                        color: Colors.good
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        visible: page.reviewMine && (page.backend.reviewing || page.backend.reviewLog !== "")
+                        text: page.backend.reviewLog
+                        font.family: "monospace"
+                        font.pixelSize: 12
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                        Layout.fillWidth: true
                     }
                 }
 

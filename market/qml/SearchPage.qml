@@ -6,6 +6,7 @@ Page {
     id: page
     property var backend
     signal openApp(string appId, string pubkey)
+    signal openTrust()
     background: Rectangle { color: Colors.background }
 
     function shortNpub(npub) { return npub.length > 16 ? npub.substring(0, 16) + "…" : npub }
@@ -28,10 +29,22 @@ Page {
         anchors.margins: 12
         spacing: 10
 
-        Label {
-            text: qsTr("Market")
-            font.pixelSize: 26
+        RowLayout {
+            spacing: 8
             Layout.fillWidth: true
+            Label {
+                text: qsTr("Market")
+                font.pixelSize: 26
+                Layout.fillWidth: true
+            }
+            Button {
+                text: qsTr("People you trust")
+                Layout.preferredHeight: Colors.touch
+                onClicked: {
+                    page.dismissKeyboard()
+                    page.openTrust()
+                }
+            }
         }
         Label {
             text: qsTr("Installing an app runs it in a sandbox: it only gets what you allow.")

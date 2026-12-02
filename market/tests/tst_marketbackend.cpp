@@ -26,7 +26,8 @@ static bool waitFor(QSignalSpy &spy) { return !spy.isEmpty() || spy.wait(20000);
 static void clearEnvironment()
 {
     for (const char *name : {"FAKE_TOOL_MODE", "FAKE_TOOL_SCORE", "FAKE_TOOL_GRANTED", "FAKE_TOOL_INSTALLED",
-                             "FAKE_TOOL_GATE", "REVIVE_MARKET_COMMAND", "REVIVE_ANDROID_COMMAND"})
+                             "FAKE_TOOL_GATE", "FAKE_TOOL_TRUST_GATE", "FAKE_TOOL_KEY_FILE", "FAKE_TOOL_KEY_NEW_FAIL",
+                             "FAKE_TOOL_TRUST_FILE", "REVIVE_MARKET_COMMAND", "REVIVE_ANDROID_COMMAND"})
         qunsetenv(name);
 }
 
@@ -588,6 +589,473 @@ private slots:
         QTest::qWait(50);  // let a pending call's error reply (if any) arrive
         QVERIFY(!b.busy());
         QVERIFY(b.error().isEmpty());
+    }
+
+    // ---------------------------------------------------------------- trust list
+
+    void trustListIsParsed()
+    {
+        QString e;
+        const QVariantList keys = MarketBackend::parseTrustList(
+            QByteArrayLiteral("{\"keys\": [{\"npub\": \"npub1aaa\", \"hex\": \"aa\"},"
+                              " {\"npub\": \"npub1bbb\", \"hex\": \"bb\", \"note\": \"a friend\"}], \"own\": null}"),
+            &e);
+        QVERIFY2(e.isEmpty(), qPrintable(e));
+        QCOMPARE(keys.size(), 2);
+        QCOMPARE(keys.at(0).toMap().value(QStringLiteral("npub")).toString(), QStringLiteral("npub1aaa"));
+        QCOMPARE(keys.at(0).toMap().value(QStringLiteral("hex")).toString(), QStringLiteral("aa"));
+        QCOMPARE(keys.at(0).toMap().value(QStringLiteral("note")).toString(), QString());  // no note: empty
+        QCOMPARE(keys.at(1).toMap().value(QStringLiteral("note")).toString(), QStringLiteral("a friend"));
+
+        QVERIFY(MarketBackend::parseTrustList(QByteArrayLiteral("{\"keys\": [], \"own\": null}"), &e).isEmpty());
+        QVERIFY(e.isEmpty());  // an empty list is a list
+
+        QVERIFY(MarketBackend::parseTrustList(QByteArrayLiteral("not json"), &e).isEmpty());
+        QVERIFY(!e.isEmpty());
+        e.clear();
+        QVERIFY(MarketBackend::parseTrustList(QByteArrayLiteral("{\"keys\": [{}]}"), &e).isEmpty());
+        QVERIFY(!e.isEmpty());
+    }
+
+    void trustListRunsTheCommand()
+    {
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QVERIFY(b->trustKeys().isEmpty());
+        QSignalSpy done(b.get(), &MarketBackend::trustListFinished);
+        b->trustList();
+        QVERIFY(waitFor(done));
+        QCOMPARE(done.first().first().toBool(), true);
+        QVERIFY(b->error().isEmpty());
+        QCOMPARE(b->trustKeys().size(), 1);  // the fixed key of the fake
+        QVERIFY(b->trustKeys().at(0).toMap().value(QStringLiteral("npub")).toString().startsWith(QStringLiteral("npub1")));
+        QList<QStringList> expected;
+        expected << QStringList{QStringLiteral("trust"), QStringLiteral("list"), QStringLiteral("--json")};
+        QCOMPARE(calls(), expected);
+    }
+
+    void trustAddAndRemoveRunTheRightCommands()
+    {
+        qputenv("FAKE_TOOL_TRUST_FILE", m_dir->filePath(QStringLiteral("trust")).toUtf8());  // starts empty
+        const QString npub = QStringLiteral("npub1") + QString(58, QLatin1Char('q'));
+        const QString hex = QString(64, QLatin1Char('c'));
+        std::unique_ptr<MarketBackend> b(makeBackend());
+
+        QSignalSpy added(b.get(), &MarketBackend::trustEditFinished);
+        QSignalSpy listed(b.get(), &MarketBackend::trustListFinished);
+        b->trustAdd(QLatin1Char(' ') + npub + QLatin1Char(' '));  // trimmed
+        QVERIFY(waitFor(added));
+        QCOMPARE(added.first().first().toBool(), true);
+        QVERIFY(waitFor(listed));  // the list is reloaded after an edit
+        QCOMPARE(b->trustKeys().size(), 1);
+        QCOMPARE(b->trustKeys().at(0).toMap().value(QStringLiteral("npub")).toString(), npub);
+
+        QSignalSpy addedHex(b.get(), &MarketBackend::trustEditFinished);
+        QSignalSpy listedAgain(b.get(), &MarketBackend::trustListFinished);
+        b->trustAdd(hex);
+        QVERIFY(waitFor(addedHex));
+        QVERIFY(waitFor(listedAgain));
+        QCOMPARE(b->trustKeys().size(), 2);
+        QCOMPARE(b->trustKeys().at(1).toMap().value(QStringLiteral("hex")).toString(), hex);
+
+        QSignalSpy removed(b.get(), &MarketBackend::trustEditFinished);
+        QSignalSpy listedLast(b.get(), &MarketBackend::trustListFinished);
+        b->trustRemove(npub);
+        QVERIFY(waitFor(removed));
+        QCOMPARE(removed.first().first().toBool(), true);
+        QVERIFY(waitFor(listedLast));
+        QCOMPARE(b->trustKeys().size(), 1);
+        QCOMPARE(b->trustKeys().at(0).toMap().value(QStringLiteral("hex")).toString(), hex);
+        QVERIFY(b->error().isEmpty());
+
+        const QStringList list{QStringLiteral("trust"), QStringLiteral("list"), QStringLiteral("--json")};
+        QList<QStringList> expected;
+        expected << QStringList{QStringLiteral("trust"), QStringLiteral("add"), npub} << list
+                 << QStringList{QStringLiteral("trust"), QStringLiteral("add"), hex} << list
+                 << QStringList{QStringLiteral("trust"), QStringLiteral("remove"), npub} << list;
+        QCOMPARE(calls(), expected);
+    }
+
+    void trustEditErrorsAreReported()
+    {
+        std::unique_ptr<MarketBackend> b(makeBackend());
+
+        QSignalSpy empty(b.get(), &MarketBackend::trustEditFinished);
+        b->trustAdd(QStringLiteral("   "));  // nothing to run
+        QVERIFY(waitFor(empty));
+        QCOMPARE(empty.first().first().toBool(), false);
+        QVERIFY(!b->error().isEmpty());
+        QVERIFY(calls().isEmpty());
+
+        QSignalSpy bad(b.get(), &MarketBackend::trustEditFinished);
+        b->trustAdd(QStringLiteral("not-a-key"));
+        QVERIFY(b->error().isEmpty());  // a new edit clears the old error
+        QVERIFY(waitFor(bad));
+        QCOMPARE(bad.first().first().toBool(), false);
+        QVERIFY(b->error().contains(QStringLiteral("exit code 1")));
+        QVERIFY(b->error().contains(QStringLiteral("not an npub")));  // the tool's own words
+        QCOMPARE(calls().size(), 1);  // no reload after a failure
+
+        QSignalSpy absent(b.get(), &MarketBackend::trustEditFinished);
+        b->trustRemove(QString(64, QLatin1Char('d')));
+        QVERIFY(waitFor(absent));
+        QCOMPARE(absent.first().first().toBool(), false);
+        QVERIFY(b->error().contains(QStringLiteral("not in the trust list")));
+    }
+
+    void trustListFailureIsAnError()
+    {
+        qputenv("FAKE_TOOL_MODE", "fail");
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy done(b.get(), &MarketBackend::trustListFinished);
+        b->trustList();
+        QVERIFY(waitFor(done));
+        QCOMPARE(done.first().first().toBool(), false);
+        QVERIFY(b->error().contains(QStringLiteral("exit code 3")));
+        QVERIFY(b->trustKeys().isEmpty());
+
+        qputenv("FAKE_TOOL_MODE", "badjson");
+        QSignalSpy bad(b.get(), &MarketBackend::trustListFinished);
+        b->trustList();
+        QVERIFY(waitFor(bad));
+        QCOMPARE(bad.first().first().toBool(), false);
+        QVERIFY(!b->error().isEmpty());
+    }
+
+    // ---------------------------------------------------------------- key
+
+    void keyShowSetsHasKey()
+    {
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QVERIFY(!b->hasKey());
+        QSignalSpy done(b.get(), &MarketBackend::keyChecked);
+        b->checkKey();
+        QVERIFY(waitFor(done));
+        QCOMPARE(done.first().first().toBool(), true);
+        QVERIFY(b->hasKey());
+        QVERIFY(b->ownNpub().startsWith(QStringLiteral("npub1")));
+        QVERIFY(b->error().isEmpty());
+        QList<QStringList> expected;
+        expected << QStringList{QStringLiteral("key"), QStringLiteral("show"), QStringLiteral("--json")};
+        QCOMPARE(calls(), expected);
+    }
+
+    void aMissingKeyIsReportedAndCanBeCreated()
+    {
+        qputenv("FAKE_TOOL_KEY_FILE", m_dir->filePath(QStringLiteral("key")).toUtf8());  // there is no key yet
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy checked(b.get(), &MarketBackend::keyChecked);
+        b->checkKey();
+        QVERIFY(waitFor(checked));
+        QCOMPARE(checked.first().first().toBool(), false);
+        QVERIFY(!b->hasKey());
+        QVERIFY(b->error().isEmpty());  // no key is not an error of the page
+
+        // The key is known to be missing: the review does not even start the tool, and says what to do.
+        QSignalSpy sent(b.get(), &MarketBackend::reviewFinished);
+        b->review(kApp, kAuthor, 5, QStringLiteral("nice"));
+        QVERIFY(waitFor(sent));
+        QCOMPARE(sent.first().first().toBool(), false);
+        QVERIFY(!b->reviewing());
+        QVERIFY(!b->reviewSent());
+        QVERIFY(b->reviewError().contains(QStringLiteral("no key")));
+        QVERIFY(b->reviewError().contains(QStringLiteral("Create one")));
+        QCOMPARE(calls().size(), 1);  // only `key show`
+
+        QSignalSpy created(b.get(), &MarketBackend::keyCreated);
+        b->createKey();
+        QVERIFY(waitFor(created));
+        QCOMPARE(created.first().first().toBool(), true);
+        QVERIFY(b->hasKey());
+        QVERIFY(b->ownNpub().startsWith(QStringLiteral("npub1")));
+        QVERIFY(b->reviewError().isEmpty());
+        const QList<QStringList> c = calls();
+        QCOMPARE(c.size(), 3);
+        QCOMPARE(c.at(1), (QStringList{QStringLiteral("key"), QStringLiteral("new")}));  // never --force
+        QCOMPARE(c.at(2), (QStringList{QStringLiteral("key"), QStringLiteral("show"), QStringLiteral("--json")}));
+
+        QSignalSpy again(b.get(), &MarketBackend::reviewFinished);
+        b->review(kApp, kAuthor, 5, QStringLiteral("nice"));
+        QVERIFY(waitFor(again));
+        QCOMPARE(again.first().first().toBool(), true);
+
+        // A second `key new` is refused by the tool: the key is not replaced and the error is shown.
+        QSignalSpy second(b.get(), &MarketBackend::keyCreated);
+        b->createKey();
+        QVERIFY(waitFor(second));
+        QCOMPARE(second.first().first().toBool(), false);
+        QVERIFY(b->keyError().contains(QStringLiteral("exists already")));
+        QVERIFY(b->reviewError().isEmpty());  // the key has its own error, a review is not involved
+        QVERIFY(b->hasKey());
+    }
+
+    // The error of `key new` is the key's, visible without any review, and a page that opens forgets it.
+    void aFailedKeyCreationHasItsOwnError()
+    {
+        qputenv("FAKE_TOOL_KEY_FILE", m_dir->filePath(QStringLiteral("key")).toUtf8());
+        qputenv("FAKE_TOOL_KEY_NEW_FAIL", "1");
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy errors(b.get(), &MarketBackend::keyErrorChanged);
+        QSignalSpy created(b.get(), &MarketBackend::keyCreated);
+        b->createKey();
+        QVERIFY(waitFor(created));
+        QCOMPARE(created.first().first().toBool(), false);
+        QVERIFY(b->keyError().contains(QStringLiteral("cannot write the key file")));
+        QVERIFY(b->keyError().contains(QStringLiteral("exit code 1")));
+        QVERIFY(!errors.isEmpty());
+        QVERIFY(!b->hasKey());
+        QVERIFY(b->reviewError().isEmpty());
+        QVERIFY(b->reviewAppId().isEmpty());  // no review was started, so no page shows a review error
+        QVERIFY(b->error().isEmpty());
+        QVERIFY(!b->busy());
+
+        // Trying again clears the old error first; a page that opens (checkKey) forgets it too.
+        qunsetenv("FAKE_TOOL_KEY_NEW_FAIL");
+        QSignalSpy checked(b.get(), &MarketBackend::keyChecked);
+        b->checkKey();
+        QVERIFY(b->keyError().isEmpty());
+        QVERIFY(waitFor(checked));
+        QCOMPARE(checked.first().first().toBool(), false);
+
+        QSignalSpy again(b.get(), &MarketBackend::keyCreated);
+        b->createKey();
+        QVERIFY(b->keyError().isEmpty());
+        QVERIFY(waitFor(again));
+        QCOMPARE(again.first().first().toBool(), true);
+        QVERIFY(b->hasKey());
+        QVERIFY(b->keyError().isEmpty());
+    }
+
+    // A key generation must never be killed by a page load (checkKey), nor started twice.
+    void aKeyCreationSurvivesAKeyCheck()
+    {
+        qputenv("FAKE_TOOL_KEY_FILE", m_dir->filePath(QStringLiteral("key")).toUtf8());
+        const QString gate = m_dir->filePath(QStringLiteral("gate"));
+        qputenv("FAKE_TOOL_GATE", gate.toUtf8());  // `key new` waits until this file exists
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy created(b.get(), &MarketBackend::keyCreated);
+        QSignalSpy checked(b.get(), &MarketBackend::keyChecked);
+        b->createKey();
+        QVERIFY(b->busy());
+        QTRY_COMPARE_WITH_TIMEOUT(calls().size(), 1, 20000);  // `key new` is running (it waits for the gate)
+
+        b->checkKey();   // a page opens meanwhile: it must not touch the running key creation
+        b->createKey();  // and a second tap does not start a second one
+        QTest::qWait(300);
+        QCOMPARE(calls().size(), 1);
+        QVERIFY(checked.isEmpty());
+        QVERIFY(created.isEmpty());
+        QVERIFY(b->busy());
+        QVERIFY(!b->hasKey());
+
+        QFile g(gate);
+        QVERIFY(g.open(QIODevice::WriteOnly));
+        g.close();
+        QVERIFY(waitFor(created));
+        QCOMPARE(created.first().first().toBool(), true);  // it was not killed
+        QVERIFY(b->hasKey());
+        QVERIFY(b->ownNpub().startsWith(QStringLiteral("npub1")));
+        QVERIFY(b->keyError().isEmpty());
+        QTest::qWait(100);
+        QCOMPARE(created.size(), 1);  // once per run
+        const QList<QStringList> c = calls();
+        QCOMPARE(c.size(), 2);
+        QCOMPARE(c.at(0), (QStringList{QStringLiteral("key"), QStringLiteral("new")}));
+        QCOMPARE(c.at(1), (QStringList{QStringLiteral("key"), QStringLiteral("show"), QStringLiteral("--json")}));
+        QVERIFY(!b->busy());
+
+        // Once it is done, a check works again.
+        QSignalSpy later(b.get(), &MarketBackend::keyChecked);
+        b->checkKey();
+        QVERIFY(waitFor(later));
+        QCOMPARE(later.first().first().toBool(), true);
+    }
+
+    // ---------------------------------------------------------------- trust edits that overlap
+
+    // A second edit while one runs is answered at once (a page must leave its busy state); the first one goes on.
+    void aSecondTrustEditWhileOneRunsIsAnsweredAndRefused()
+    {
+        const QString gate = m_dir->filePath(QStringLiteral("trustgate"));
+        qputenv("FAKE_TOOL_TRUST_FILE", m_dir->filePath(QStringLiteral("trust")).toUtf8());  // starts empty
+        qputenv("FAKE_TOOL_TRUST_GATE", gate.toUtf8());  // `trust add|remove` waits until this file exists
+        const QString first = QStringLiteral("npub1") + QString(58, QLatin1Char('q'));
+        const QString second = QStringLiteral("npub1") + QString(58, QLatin1Char('w'));
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy finished(b.get(), &MarketBackend::trustEditFinished);
+        b->trustAdd(first);
+        QTRY_COMPARE_WITH_TIMEOUT(calls().size(), 1, 20000);  // the first edit runs and waits for the gate
+
+        b->trustAdd(second);
+        QCOMPARE(finished.size(), 1);  // answered synchronously, not silently dropped
+        QCOMPARE(finished.at(0).at(0).toBool(), false);
+        QVERIFY(finished.at(0).at(1).toString().contains(QStringLiteral("another change is still running")));
+        QVERIFY(b->error().contains(QStringLiteral("another change is still running")));
+        b->trustRemove(first);
+        QCOMPARE(finished.size(), 2);
+        QCOMPARE(finished.at(1).at(0).toBool(), false);
+        QCOMPARE(calls().size(), 1);  // neither of them reached the tool
+
+        QFile g(gate);
+        QVERIFY(g.open(QIODevice::WriteOnly));
+        g.close();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 3, 20000);  // the first edit is not lost
+        QCOMPARE(finished.at(2).at(0).toBool(), true);
+        QVERIFY(finished.at(2).at(1).toString().isEmpty());
+        QVERIFY(b->error().isEmpty());  // the refusal is not left on screen after the edit that ran succeeded
+        QTRY_COMPARE_WITH_TIMEOUT(b->trustKeys().size(), 1, 20000);
+        QCOMPARE(b->trustKeys().at(0).toMap().value(QStringLiteral("npub")).toString(), first);
+        QCOMPARE(calls().at(0), (QStringList{QStringLiteral("trust"), QStringLiteral("add"), first}));
+    }
+
+    // ---------------------------------------------------------------- reviews
+
+    void reviewSuccessStreamsTheLines()
+    {
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy lines(b.get(), &MarketBackend::reviewLogChanged);
+        QSignalSpy done(b.get(), &MarketBackend::reviewFinished);
+        b->review(kApp, kAuthor, 4, QStringLiteral("  solid work "));
+        QVERIFY(b->reviewing());
+        QCOMPARE(b->reviewAppId(), kApp);  // from the moment the review starts
+        QVERIFY(waitFor(done));
+        QCOMPARE(done.first().first().toBool(), true);
+        QVERIFY(!b->reviewing());
+        QVERIFY(b->reviewSent());
+        QCOMPARE(b->reviewAppId(), kApp);
+        QVERIFY(b->reviewError().isEmpty());
+        QVERIFY(b->error().isEmpty());
+
+        const QStringList log = b->reviewLog().split(QLatin1Char('\n'));
+        QCOMPARE(log.size(), 2);
+        QVERIFY(log.at(0).startsWith(QStringLiteral("review of org.maps.viewer")));
+        QVERIFY(log.at(0).contains(QStringLiteral("(rating 4)")));
+        QVERIFY(log.at(1).startsWith(QStringLiteral("published to ")));
+        QVERIFY(lines.size() >= 2);  // one per line
+
+        QList<QStringList> expected;
+        expected << QStringList{QStringLiteral("review"), kApp, QStringLiteral("--author"), kAuthor,
+                                QStringLiteral("--rating"), QStringLiteral("4"), QStringLiteral("--text"),
+                                QStringLiteral("solid work")};
+        QCOMPARE(calls(), expected);  // no app is loaded, so there are no reviews to reload
+    }
+
+    void reviewTextIsOptionalAndNeverAnOption()
+    {
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy plain(b.get(), &MarketBackend::reviewFinished);
+        b->review(kApp, kAuthor, 5, QStringLiteral("   "));
+        QVERIFY(waitFor(plain));
+        QCOMPARE(plain.first().first().toBool(), true);
+
+        QSignalSpy dash(b.get(), &MarketBackend::reviewFinished);
+        b->review(kApp, kAuthor, 1, QStringLiteral("-1 stars"));
+        QVERIFY(waitFor(dash));
+        QCOMPARE(dash.first().first().toBool(), true);
+
+        const QList<QStringList> c = calls();
+        QCOMPARE(c.size(), 2);
+        QCOMPARE(c.at(0), (QStringList{QStringLiteral("review"), kApp, QStringLiteral("--author"), kAuthor,
+                                       QStringLiteral("--rating"), QStringLiteral("5")}));  // no --text at all
+        QCOMPARE(c.at(1), (QStringList{QStringLiteral("review"), kApp, QStringLiteral("--author"), kAuthor,
+                                       QStringLiteral("--rating"), QStringLiteral("1"),
+                                       QStringLiteral("--text=-1 stars")}));
+        QVERIFY(b->reviewLog().contains(QStringLiteral("(rating 1)")));  // a new review starts a new log
+        QVERIFY(!b->reviewLog().contains(QStringLiteral("(rating 5)")));
+    }
+
+    void reviewFailureReportsTheExitCodeAndKeepsTheLog()
+    {
+        qputenv("FAKE_TOOL_MODE", "fail");
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy done(b.get(), &MarketBackend::reviewFinished);
+        b->review(kApp, kAuthor, 3, QStringLiteral("hm"));
+        QVERIFY(waitFor(done));
+        QCOMPARE(done.first().first().toBool(), false);
+        QVERIFY(!b->reviewing());
+        QVERIFY(!b->reviewSent());
+        QVERIFY(b->reviewError().contains(QStringLiteral("exit code 1")));
+        QVERIFY(b->reviewError().contains(QStringLiteral("no relay accepted")));
+        QVERIFY(b->reviewLog().contains(QStringLiteral("review of ")));  // what happened before it failed
+        QVERIFY(b->reviewLog().contains(QStringLiteral("FAIL: no relay accepted")));
+        QVERIFY(b->error().isEmpty());  // the review failure has its own property
+        QVERIFY(b->hasKey() == false);  // nobody asked for the key, and a failed review is not a missing key
+
+        // Opening an app drops the failure of the review of another one.
+        qunsetenv("FAKE_TOOL_MODE");
+        QSignalSpy loaded(b.get(), &MarketBackend::appLoaded);
+        b->loadApp(kApp, kAuthor);
+        QVERIFY(waitFor(loaded));
+        QVERIFY(b->reviewError().isEmpty());
+        QVERIFY(b->reviewAppId().isEmpty());
+        QVERIFY(b->reviewLog().isEmpty());
+    }
+
+    void aReviewWithoutKnownKeyFindsOutThatTheKeyIsMissing()
+    {
+        qputenv("FAKE_TOOL_KEY_FILE", m_dir->filePath(QStringLiteral("key")).toUtf8());
+        std::unique_ptr<MarketBackend> b(makeBackend());  // checkKey was not called: the tool is asked
+        QSignalSpy done(b.get(), &MarketBackend::reviewFinished);
+        b->review(kApp, kAuthor, 5, QString());
+        QVERIFY(waitFor(done));
+        QCOMPARE(done.first().first().toBool(), false);
+        QVERIFY(b->reviewError().contains(QStringLiteral("no key")));
+        QVERIFY(b->reviewError().contains(QStringLiteral("Create one")));
+        QVERIFY(b->reviewLog().contains(QStringLiteral("no key at")));
+        QVERIFY(!b->hasKey());
+        QCOMPARE(calls().size(), 1);
+        QCOMPARE(calls().first().first(), QStringLiteral("review"));
+    }
+
+    void aRatingOutsideOneToFiveIsNotSent()
+    {
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        for (int rating : {0, 6, -1}) {
+            QSignalSpy done(b.get(), &MarketBackend::reviewFinished);
+            b->review(kApp, kAuthor, rating, QString());
+            QVERIFY(waitFor(done));
+            QCOMPARE(done.first().first().toBool(), false);
+            QVERIFY(!b->reviewError().isEmpty());
+        }
+        QVERIFY(calls().isEmpty());
+    }
+
+    void reviewsOfTheLoadedAppAreReloadedAfterAReviewAndATrustChange()
+    {
+        std::unique_ptr<MarketBackend> b(makeBackend());
+        QSignalSpy loaded(b.get(), &MarketBackend::appLoaded);
+        b->loadApp(kApp, kAuthor);
+        QVERIFY(waitFor(loaded));
+        QCOMPARE(calls().size(), 3);  // fetch, reviews, permissions
+        const QVariantMap before = b->app();
+
+        const QStringList reviews{QStringLiteral("reviews"), kApp, QStringLiteral("--author"), kAuthor,
+                                  QStringLiteral("--json")};
+        QSignalSpy changed(b.get(), &MarketBackend::appChanged);
+        QSignalSpy sent(b.get(), &MarketBackend::reviewFinished);
+        b->review(kApp, kAuthor, 5, QStringLiteral("great"));
+        QVERIFY(waitFor(sent));
+        QCOMPARE(sent.first().first().toBool(), true);
+        QVERIFY(waitFor(changed));
+        QList<QStringList> c = calls();
+        QCOMPARE(c.size(), 5);  // + review, + reviews: no fetch, no install check
+        QCOMPARE(c.at(4), reviews);
+        // Everything else of the app is kept: the npub of the search row, the version, the score.
+        QCOMPARE(b->app().value(QStringLiteral("name")), before.value(QStringLiteral("name")));
+        QCOMPARE(b->app().value(QStringLiteral("version")), before.value(QStringLiteral("version")));
+        QCOMPARE(b->app().value(QStringLiteral("score")), before.value(QStringLiteral("score")));
+        QCOMPARE(b->app().value(QStringLiteral("trustedReviews")).toList().size(), 2);
+        QVERIFY(b->appInstalled());  // the install state is not touched
+
+        QSignalSpy changedAgain(b.get(), &MarketBackend::appChanged);
+        QSignalSpy listed(b.get(), &MarketBackend::trustListFinished);
+        b->trustAdd(QStringLiteral("npub1") + QString(58, QLatin1Char('z')));
+        QVERIFY(waitFor(listed));
+        QVERIFY(waitFor(changedAgain));  // the score depends on whom you trust
+        c = calls();
+        QCOMPARE(c.size(), 8);  // + trust add, + trust list, + reviews (the last two in any order)
+        QCOMPARE(c.at(5), (QStringList{QStringLiteral("trust"), QStringLiteral("add"),
+                                       QStringLiteral("npub1") + QString(58, QLatin1Char('z'))}));
+        QVERIFY(c.mid(6).contains(reviews));
     }
 };
 

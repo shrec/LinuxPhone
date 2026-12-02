@@ -28,14 +28,14 @@ if(TARGET Qt6::Quick AND TARGET Qt6::QuickControls2)
   # The QML files sit in qml/ in the source tree; without an alias they would land in Revive/Market/qml/ in
   # the resources, outside the module directory, and could not see the module's own types (measured on the
   # phone: "MarketBackend is not a type").
-  foreach(_qml Main Colors Card SearchPage AppPage)
+  foreach(_qml Main Colors Card SearchPage AppPage TrustPage)
     set_source_files_properties(qml/${_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${_qml}.qml)
   endforeach()
   qt_add_qml_module(revive_marketui
     URI Revive.Market
     VERSION 1.0
     SOURCES ${MARKET_BACKEND_SOURCES}
-    QML_FILES qml/Main.qml qml/Colors.qml qml/Card.qml qml/SearchPage.qml qml/AppPage.qml)
+    QML_FILES qml/Main.qml qml/Colors.qml qml/Card.qml qml/SearchPage.qml qml/AppPage.qml qml/TrustPage.qml)
   target_include_directories(revive_marketui PUBLIC src)
   target_link_libraries(revive_marketui PUBLIC Qt6::Core Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 
