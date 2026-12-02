@@ -51,13 +51,13 @@ Updated as features land; the order of "Next" is the order we work in.
 
 ## Camera and sensors
 
-- 🟡 Camera: kernel patch 0006 (from [sdm660-mainline#267](https://github.com/sdm660-mainline/linux/pull/267)); all three sensors and both focus motors are detected. No picture yet (needs a libcamera pipeline and a camera app).
+- ✅ Camera: kernel patch 0006 (from [sdm660-mainline#267](https://github.com/sdm660-mainline/linux/pull/267)) detects all three sensors and both focus motors; libcamera's simple pipeline finds them and captures 1280x960 at 30 fps, and Snapshot (the dock's camera button, `camera` bundle) shows a live viewfinder of the back camera. Caveat: no tuning file for IMX486/IMX376 yet, so colours and exposure are basic; the front camera and photo quality are not tuned.
 - ✅ Accelerometer (auto-rotation), ambient light (patch 0003).
 - ⬜ Fingerprint, NFC.
 
 ## Apps
 
-- ✅ Any Debian app. Preinstalled: Firefox, Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, foot.
+- ✅ Any Debian app. Preinstalled: Firefox, Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, Camera (Snapshot), foot.
 - ✅ Android apps run natively through the Android Translation Layer, no container and no Google services ([ANDROID-APPS.md](ANDROID-APPS.md)):
   - ✅ every app in its own bubblewrap sandbox; permission groups network, camera, audio, files;
   - ✅ the app shows up in the launcher with its own name and icon;

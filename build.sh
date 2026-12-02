@@ -47,7 +47,7 @@ for v in SLIM_DOCS LOCALES APPS ZRAM_PERCENT; do [ -z "${!v+x}" ] || printf -v "
 for v in SLIM_DOCS LOCALES APPS ZRAM_PERCENT; do e=ENV_$v; [ -z "${!e+x}" ] || printf -v "$v" %s "${!e}"; done
 SLIM_DOCS=${SLIM_DOCS:-1}
 LOCALES=${LOCALES:-en ka}
-APPS=${APPS-firefox calls chats contacts calculator clocks editor viewer files}   # APPS="" = minimal image
+APPS=${APPS-firefox calls chats contacts calculator clocks editor viewer files camera}   # APPS="" = minimal image
 ZRAM_PERCENT=${ZRAM_PERCENT:-50}                                                   # 0 = no zram swap
 [[ $ZRAM_PERCENT =~ ^[0-9]+$ ]] || { echo "bad ZRAM_PERCENT: $ZRAM_PERCENT (a number, 0 = off)" >&2; exit 1; }
 echo "== build options: SLIM_DOCS=$SLIM_DOCS LOCALES='$LOCALES' APPS='$APPS' ZRAM_PERCENT=$ZRAM_PERCENT"
@@ -87,6 +87,7 @@ for a in $APPS; do
     editor) APP_PKGS+=,gnome-text-editor ;;
     viewer) APP_PKGS+=,loupe ;;
     files) APP_PKGS+=,portfolio-filemanager ;;
+    camera) APP_PKGS+=,snapshot,pipewire-libcamera,gstreamer1.0-libcamera ;;
     android)
       # Android Translation Layer, built on the host by tools/atl (see the host block above).
       [ -f "$SRC/out/atl/atl-stage.tar.gz" ] && [ -s "$SRC/out/atl/runtime-packages.txt" ] \
@@ -144,7 +145,7 @@ for a in $APPS; do
     # The Debian tor package; its systemd service listens on 127.0.0.1:9050 by default, which is what
     # `revive-market --tor` connects to (docs/MARKET.md). Nothing else is configured.
     tor) APP_PKGS+=,tor ;;
-    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files android dotnet tor)" >&2; exit 1 ;;
+    *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files camera android dotnet tor)" >&2; exit 1 ;;
   esac
 done
 # Compressed swap in RAM (ZRAM_PERCENT): the package, its generator config and the sysctl are added together.

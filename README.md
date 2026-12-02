@@ -60,7 +60,7 @@ The full checklist (what works, what is partly there, what is missing, and what 
 | Input | on-screen keyboard (phosh-osk-stevia), power key screen on/off, volume keys |
 | Network | Wi-Fi (iwd) with scan and connect in the shade, USB network + SSH to a PC |
 | Audio | speaker (TAS2557, clean at full volume since patch 0007), earpiece/headphone paths, microphones, PipeWire (16-bit PCM: the ADSP mishandles 24-bit) |
-| Apps | any Debian app; Firefox (mobile layout), GNOME Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, foot preinstalled |
+| Apps | any Debian app; Firefox (mobile layout), GNOME Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, Camera (Snapshot), foot preinstalled |
 | Android apps | optional (`APPS=... android`): APKs run natively through the [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer), no container and no Google services. `revive-android` installs each app into a bubblewrap sandbox that only gets the permissions you grant (network, camera, audio, files), and the app shows up in the launcher with its own name and icon. Simple apps and games run; many bigger ones do not yet ([docs/ANDROID-APPS.md](docs/ANDROID-APPS.md)) |
 | App Market | decentralized, no server and no accounts: apps are signed Nostr events (Zapstore's NIP-82 format, so Zapstore's catalog is readable) on independent relays. The Market app and the `revive-market` CLI search, show a web-of-trust rating from the reviewers you trust, download the APK, check its hash and signing certificate, and install it into the sandbox; Tor is optional ([docs/MARKET.md](docs/MARKET.md)) |
 | Themes and languages | JSON theme files (dark, light) and Qt translations (English, Georgian), switched live |
@@ -109,7 +109,7 @@ the environment wins. The build log prints the chosen values (`== build options:
 |---|---|---|
 | `SLIM_DOCS` | `1` | Do not install `/usr/share/doc`, `man`, `info` and `help`. `/usr/share/doc/*/copyright` stays, for license compliance. `0` installs everything. |
 | `LOCALES` | `en ka` | Space-separated languages kept under `/usr/share/locale`: each one and its variants (`en`, `en_GB`, `ka@...`), plus `locale.alias`. `all` keeps everything. |
-| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. The extra bundles `android` (Android apps, large, slow first build), `dotnet` (shared .NET runtime for MAUI apps, 35 MB download) and `tor` (a local Tor daemon for `revive-market --tor`) are only installed when you list them; see below. |
+| `APPS` | `firefox calls chats contacts calculator clocks editor viewer files camera` | App bundles to preinstall. `APPS=""` builds a minimal image. Core system packages (shell, compositor, keyboard, network, modem, audio) are always installed. The extra bundles `android` (Android apps, large, slow first build), `dotnet` (shared .NET runtime for MAUI apps, 35 MB download) and `tor` (a local Tor daemon for `revive-market --tor`) are only installed when you list them; see below. |
 | `ZRAM_PERCENT` | `50` | Compressed swap in RAM (zram), sized at this percent of RAM, zstd, swap priority 100. Installs `systemd-zram-generator`, writes `/etc/systemd/zram-generator.conf` and sets `vm.swappiness=100` in `/etc/sysctl.d/99-revive-zram.conf`. `0` adds none of these. |
 
 Why `ZRAM_PERCENT`: the Mi A2 has 4 GB of RAM and no swap. A compile plus Firefox filled it; with
@@ -133,6 +133,7 @@ App bundles and their packages:
 | `editor` | `gnome-text-editor` |
 | `viewer` | `loupe` |
 | `files` | `portfolio-filemanager` |
+| `camera` | `snapshot`, `pipewire-libcamera`, `gstreamer1.0-libcamera`: the dock's camera button; libcamera's software ISP, no tuning file for IMX486/IMX376 yet, so colours and exposure are basic |
 | `android` | The Android Translation Layer (runs Android APKs), built from source, plus the Debian libraries it needs. Not in the default `APPS`. |
 | `dotnet` | The pinned shared .NET 11.0.0 runtime (linux-arm64) in `/usr/lib/dotnet`, plus `libssl3t64`, `zlib1g`, `libstdc++6`. Not in the default `APPS`. |
 | `tor` | The Debian `tor` package; its service listens on `127.0.0.1:9050`, where `revive-market --tor` connects ([docs/MARKET.md](docs/MARKET.md)). Not in the default `APPS`. |
