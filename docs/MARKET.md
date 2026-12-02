@@ -33,7 +33,7 @@ revive-market release APK --url URL [--channel main] [--summary TEXT] [--name NA
 revive-market verify FILE.json [--apk APK]
 revive-market publish FILE.json [--relay URL ...] [--timeout SECONDS]
 revive-market fetch APP_ID [--relay URL ...] [--author NPUB_OR_HEX] [-o FILE.json] [--timeout SECONDS] [--json]
-revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM|any] [--limit N] [--timeout SECONDS] [--json]
+revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM|any] [--limit N] [--all] [--timeout SECONDS] [--json]
 revive-market trust add|remove NPUB_OR_HEX
 revive-market trust list [--json]
 revive-market review APP_ID --author NPUB --rating 1-5 [--text TEXT] [--relay URL ...] [--timeout SECONDS]
@@ -360,7 +360,7 @@ Lightning. The phone UI is the "Market app" below. See "Not built yet" below.
 ## Search
 
 ```
-revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM] [--limit N] [--json] [--timeout SECONDS]
+revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM] [--limit N] [--all] [--json] [--timeout SECONDS]
 ```
 
 `search` is the catalog: it lists the apps the relays hold, so that a market UI (or a person) can browse before
@@ -370,7 +370,9 @@ revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM] [--limit N] 
 1. keeps only the **newest app event per (author, `d`)** (`created_at`; on a tie the lowest id wins, as in
    NIP-01), so an author's older versions of the same app listing never show up;
 2. keeps the apps whose app id (`d`), `name` or `summary` contains `TEXT`, ignoring case (no `TEXT`: everything);
-3. sorts the apps whose **author is one of your roots** first (the keys in the trust list plus your own key, the
+3. leaves out the apps whose author published no release, unless `--all` is given (see "Apps without a release"
+   below);
+4. sorts the apps whose **author is one of your roots** first (the keys in the trust list plus your own key, the
    same roots `reviews` uses), then by name (case-insensitive, then app id), and prints one line per app.
 
 `--platform` is the `f` tag asked for, default `android-arm64-v8a` (what revive runs); `--platform any` sends no
@@ -387,12 +389,39 @@ Atlas  org.maps.viewer  npub1qqqqqqqqqqq...  Offline maps and routes
 Pigeon  com.chat.app  npub1wwwwwwwwwww...  Talk to your friends
 ```
 
+**NIP-50 search.** With a non-empty `TEXT`, every relay is also asked a second, separate `REQ` with the filter
+`{"kinds": [32267], "search": TEXT, "limit": N}` (plus `"#f"` when a platform is set), so that a relay which
+implements NIP-50 can look beyond its newest `--limit` app events. It is a separate query because a relay without
+NIP-50 answers it with `CLOSED` (measured: `relay.damus.io` and `nos.lol` do; `relay.zapstore.dev` returns
+matches): that answer is ignored without a message, and the events of the plain query are kept. The events of both
+queries are merged (no duplicates) and then filtered locally exactly as above, so a relay that ignores `search` and
+returns unrelated apps changes nothing. No `search` filter is sent when `TEXT` is empty.
+
+**Apps without a release.** After the list is known, the relays are asked for the release events
+`{"kinds": [30063], "authors": [the listed authors], "#i": [the listed app ids]}` (in chunks of 10 apps per
+filter; the filters are sent together, at most 5 filters in one REQ (more made `relay.zapstore.dev` time out), so
+233 apps are 24 filters in 5 REQs per relay rather than 24 round trips) and each app gets `has_release`: true when
+a release event of **its own author** carries an `i` tag equal to its app id (another author's release of the same
+app id does not count). An (author, app) without a release cannot be installed (`install` and the Market app's app
+page fail with "published no release"), so `search` leaves those apps out of the human output and of `--json`;
+`--all` keeps them. An app is `false` only when **every** relay asked answered the REQ that carried it (EOSE),
+none cut it short, and no release was seen: a relay that failed, timed out or was closed may be the one that
+holds the release (the others often hold almost none), so `has_release` is `null` ("unknown", shown, never
+hidden) when not every relay answered, e.g. when `relay.zapstore.dev` drops the connection but `relay.damus.io`
+and `nos.lol` answer. The same holds for an answer that may be cut short: every version of an app is its own
+release event and relays cap the events of one REQ, so each chunk is judged on its own: when a relay ended the
+REQ that carried the chunk with the event limit, or 200 or more release events that match the chunk (its authors
+and app ids) came back, the apps of that chunk that were not seen get `null`, not `false` (a heuristic for
+unknown relay caps). With `--json` and `--all`, `has_release` tells the kinds apart. When apps were hidden, a
+line on stderr says how many; "no app found" is printed only when no app matched at all, not when every match
+was hidden.
+
 **What search can and cannot see.** Nostr has no global index and no server of our own: `search` sees only what
 the relays you ask hold, and a relay decides what it returns (its own `limit` ceiling, what it keeps, what it
 filters out). Another relay may know apps this one never saw. The text match is done here, after the relays
-answered, on the newest `--limit` app events of each relay: with a busy relay and a small `--limit`, an app that
-matches `TEXT` but is older than those events is not found, and a relay cannot be asked "all apps matching
-TEXT". Raise `--limit`, or add relays with `--relay`, to look further. Every event is signature-checked by
+answered, on the newest `--limit` app events of each relay plus whatever NIP-50 search returned: on a relay
+without NIP-50 and with a small `--limit`, an app that matches `TEXT` but is older than those events is not found.
+Raise `--limit`, or add relays with `--relay`, to look further. Every event is signature-checked by
 `relay.py` like everywhere else, but listing an app says nothing about its author: see "Trust", and the first
 sort key only says that you trust the author's key, not that the app is good.
 
@@ -428,7 +457,8 @@ the market UI reads. With `--json`:
       "platforms": ["android-arm64-v8a"],
       "license": "MIT",
       "repository": null,
-      "created_at": 1700000000
+      "created_at": 1700000000,
+      "has_release": true
     }
   ]
 }
@@ -438,7 +468,12 @@ the market UI reads. With `--json`:
 described above (trusted authors first, then by name) and is `[]` when nothing matches. Per app: `app_id` is the
 event's `d`; `name` the `name` tag, else the app id; `summary` the `summary` tag, `""` when there is none;
 `pubkey` and `npub` the author; `trusted` is true when the author is one of your roots; `platforms` all the `f`
-tags of the event; `license` and `repository` the tags of that name or `null`; `created_at` the event's time.
+tags of the event; `license` and `repository` the tags of that name or `null`; `created_at` the event's time;
+`has_release` is `true` when a release event (kind 30063) of that author carries an `i` tag equal to the app id,
+`false` when **every** relay asked answered the release query (ended with EOSE) and none had one (these apps are
+only listed with `--all`), and `null` when nobody can tell, so the app is kept and never hidden: **not every relay
+answered** the release query (one failed, timed out or was closed), or the answer may have been cut short (see
+"Apps without a release") and this app was not in it.
 Two authors of the same `app_id` are two entries (`fetch --author` picks one).
 
 ### fetch

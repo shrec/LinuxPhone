@@ -9,7 +9,7 @@
     revive-market verify FILE.json [--apk APK]
     revive-market publish FILE.json [--relay URL ...]
     revive-market fetch APP_ID [--relay URL ...] [--author NPUB_OR_HEX] [-o FILE.json] [--json]
-    revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM|any] [--limit N] [--json]
+    revive-market search [TEXT] [--relay URL ...] [--platform PLATFORM|any] [--limit N] [--all] [--json]
     revive-market trust add|remove NPUB_OR_HEX
     revive-market trust list [--json]
     revive-market review APP_ID --author NPUB --rating 1-5 [--text TEXT] [--relay URL ...]
@@ -28,7 +28,9 @@ first, the keys they follow second, everyone else listed but never counted. Ther
 install is fetch, the trust score line of reviews, a download of the asset's url (the one host besides the relays
 that is contacted) checked against the asset's sha256 and size, and `revive-android install` for a verified APK.
 search lists the app events (32267) the asked relays hold, the newest per (author, d), your trusted authors first;
-it only sees what those relays hold (Nostr has no global index). --json (search, fetch, reviews, trust list, key
+it only sees what those relays hold (Nostr has no global index). With TEXT it also sends each relay a separate
+NIP-50 query (a relay without NIP-50 answers CLOSED, which costs nothing), and it leaves out apps whose author
+published no release (--all keeps them). --json (search, fetch, reviews, trust list, key
 show) makes stdout exactly one JSON document and sends every message to stderr.
 --proxy socks5h://host:port (or --tor, the same as --proxy socks5h://127.0.0.1:9050; else the one URL in
 $XDG_CONFIG_HOME/revive-market/proxy) makes every relay connection and the APK download of install go through that
@@ -546,21 +548,28 @@ def connect_relays(urls, timeout):
     return sessions
 
 
-def gather(sessions, filters):
+def gather(sessions, filters, quiet=False, answered=None, limited=None):
     """The valid events matching `filters` on all open relays, without duplicates (relay.py has already run
-    nostr.check_event on every one)."""
+    nostr.check_event on every one). `quiet`: report no relay problem on stderr. `answered`: a list that gets the
+    url of every relay whose answer ended normally (EOSE, or the event limit). `limited`: a list that gets the url
+    of every relay whose answer ended with the event limit (so it may be cut short)."""
     module, found = load_relay(), {}
     for session in sessions:
         before = session.dropped
         try:
             events = session.query(filters)
         except module.RelayError as e:
-            sys.stderr.write("revive-market: %s: %s\n" % (session.url, e))
+            if not quiet:
+                sys.stderr.write("revive-market: %s: %s\n" % (session.url, e))
             continue
-        if session.ended != "eose":
+        if answered is not None and session.ended in ("eose", "limit"):
+            answered.append(session.url)
+        if limited is not None and session.ended == "limit":
+            limited.append(session.url)
+        if session.ended != "eose" and not quiet:
             sys.stderr.write("revive-market: %s: answer incomplete (%s%s)\n" % (
                 session.url, session.ended, ": " + session.notice if session.notice else ""))
-        if session.dropped > before:
+        if session.dropped > before and not quiet:
             sys.stderr.write("revive-market: %s: dropped %d invalid event(s)\n" % (
                 session.url, session.dropped - before))
         for event in events:
@@ -759,6 +768,43 @@ def app_line(app, width):
     return line
 
 
+RELEASE_CHUNK = 10  # apps (authors and app ids) per release query filter: small, so a relay's cap is rarely hit
+RELEASE_BATCH = 5  # release filters per REQ: measured on relay.zapstore.dev, 1, 3 and 5 end with EOSE, 10 time out
+RELEASE_TRUNCATED = 200  # ponytail: heuristic for the unknown caps of relays (often a few hundred events per REQ)
+
+
+def mark_releases(sessions, apps):
+    """Set app["has_release"] on every app: True when a release event (30063) of the app's author carries an i tag
+    equal to its app id; otherwise False only when EVERY relay asked answered the REQ that carried the app's chunk
+    (ended "eose"), none ended it with "limit", and fewer than RELEASE_TRUNCATED release events matched the chunk;
+    otherwise None (unknown, never hidden): a relay that failed, timed out, was closed or cut its answer short may
+    be the one that holds the release (the others often hold almost none), so only all of them together can say no.
+    The apps are split into chunks of RELEASE_CHUNK, one filter each; the filters are sent several to a REQ
+    (RELEASE_BATCH per REQ, so 233 apps are 24 filters in 5 REQs per relay, not 24 round trips). Every chunk is
+    judged on its own: the release events that match its filter (author and app id among the chunk's), and
+    how the relays ended the REQ that carried it."""
+    chunks = []
+    for start in range(0, len(apps), RELEASE_CHUNK):
+        chunk = apps[start:start + RELEASE_CHUNK]
+        flt = {"kinds": [KIND_RELEASE], "authors": sorted({a["pubkey"] for a in chunk}),
+               "#i": sorted({a["app_id"] for a in chunk})}
+        chunks.append((chunk, flt))
+    for start in range(0, len(chunks), RELEASE_BATCH):
+        batch = chunks[start:start + RELEASE_BATCH]
+        answered, limited = [], []
+        events = gather(sessions, [flt for _, flt in batch], answered=answered, limited=limited)
+        every_relay_answered = len(answered) == len(sessions) and not limited  # all ended "eose"
+        releases = [e for e in events if e.get("kind") == KIND_RELEASE]
+        for chunk, flt in batch:
+            authors, app_ids = set(flt["authors"]), set(flt["#i"])
+            mine = [e for e in releases if str(e["pubkey"]).lower() in authors
+                    and any(i in app_ids for i in tag_values(e, "i"))]
+            have = {(str(e["pubkey"]).lower(), i) for e in mine for i in tag_values(e, "i")}
+            unseen = False if every_relay_answered and len(mine) < RELEASE_TRUNCATED else None
+            for app in chunk:
+                app["has_release"] = True if (app["pubkey"], app["app_id"]) in have else unseen
+
+
 def cmd_search(args):
     platform = None if args.platform == "any" else args.platform
     flt = {"kinds": [KIND_APP], "limit": args.limit}
@@ -770,17 +816,29 @@ def cmd_search(args):
         raise MarketError("no relay could be reached")
     try:
         events = gather(sessions, [flt])
+        if args.text:
+            # a separate REQ: a relay without NIP-50 answers it with CLOSED, which must not cost the plain query's
+            # events; find_apps filters again, so a relay that ignores `search` changes nothing
+            known = {event["id"] for event in events}
+            events += [e for e in gather(sessions, [dict(flt, search=args.text)], quiet=True) if e["id"] not in known]
+        apps = find_apps(events, args.text, platform, roots)
+        mark_releases(sessions, apps)
     finally:
         for session in sessions:
             session.close()
-    apps = find_apps(events, args.text, platform, roots)
+    found, hidden = len(apps), 0
+    if not args.all:
+        shown = [app for app in apps if app["has_release"] is not False]
+        hidden, apps = len(apps) - len(shown), shown
     if args.json:
         emit_json({"relays": len(sessions), "apps": apps})
     else:
         width = shutil.get_terminal_size((80, 24)).columns
         for app in apps:
             print(app_line(app, width))
-    if not apps:
+    if hidden:
+        sys.stderr.write("revive-market: %d app(s) without a release hidden (--all lists them)\n" % hidden)
+    if not found:  # when apps were found and all hidden, the line above says it
         sys.stderr.write("revive-market: no app found on the %d relay(s) asked (search only sees what they "
                          "hold)\n" % len(sessions))
     return 0
@@ -1314,6 +1372,8 @@ def build_parser():
                      help="the platform tag to ask for (default %s); 'any' asks for no platform" % PLATFORM)
     sea.add_argument("--limit", type=positive_int, default=SEARCH_LIMIT, metavar="N",
                      help="app events asked of each relay (default %d)" % SEARCH_LIMIT)
+    sea.add_argument("--all", action="store_true",
+                     help="also list apps whose author published no release (hidden by default)")
     sea.add_argument("--json", action="store_true", help="print one JSON document on stdout, messages on stderr")
     sea.add_argument("--timeout", type=positive_float, default=10.0, help="seconds per relay operation")
     sea.set_defaults(func=cmd_search)

@@ -15,11 +15,11 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from test_relay import RelayTestCase, make_events, market, nostr, run  # noqa: E402
+from test_relay import FakeRelay, RelayTestCase, make_events, market, matches, nostr, run  # noqa: E402
 
 PLATFORM = market.PLATFORM
 APP_KEYS = {"app_id", "name", "summary", "npub", "pubkey", "trusted", "platforms", "license", "repository",
-            "created_at"}
+            "created_at", "has_release"}
 
 
 def app_event(secret, app_id, name=None, summary=None, platforms=(PLATFORM,), created_at=1700000000, license_id=None):
@@ -39,13 +39,59 @@ def npub_of(secret):
     return nostr.npub_encode(nostr.pubkey_from_secret(secret))
 
 
+def release_event(secret, app_id, created_at=1700000000):
+    """A signed release event (kind 30063) of `app_id`: its i tag names the app, as Zapstore's releases do."""
+    return nostr.sign_event(secret, market.KIND_RELEASE, [["d", app_id + "@1.0"], ["i", app_id]], "", created_at)
+
+
+class SearchFakeRelay(FakeRelay):
+    """FakeRelay plus the two behaviours search cares about. `search_mode` is what a REQ whose filter has a "search"
+    key gets: "ignore" (the key is ignored, the plain events come back), "closed" (CLOSED, like relay.damus.io and
+    nos.lol) or "nip50" (the events whose app id, name or summary contains the text, newest first, up to the limit,
+    like relay.zapstore.dev). `release_closed`: a REQ for release events (30063) gets CLOSED."""
+
+    def __init__(self, search_mode="ignore", release_closed=False):
+        self.search_mode, self.release_closed = search_mode, release_closed
+        super().__init__()
+
+    def _answer_req(self, conn, sub, filters):
+        searching = [f for f in filters if "search" in f]
+        if searching and self.search_mode == "closed" or (
+                self.release_closed and any(market.KIND_RELEASE in f.get("kinds", ()) for f in filters)):
+            self._send(conn, ["CLOSED", sub, "unsupported: filter contains unknown elements"])
+        elif searching and self.search_mode == "nip50":
+            sent = set()
+            for flt in filters:
+                needle = flt.get("search", "").casefold()
+                found = sorted((e for e in self.events if matches(flt, e) and needle in " ".join(
+                    t[1] for t in e["tags"] if t[0] in ("d", "name", "summary")).casefold()),
+                    key=lambda e: (-e["created_at"], e["id"]))
+                for event in found[:flt.get("limit", len(found))]:
+                    if event["id"] not in sent:
+                        sent.add(event["id"])
+                        self._send(conn, ["EVENT", sub, event])
+            self._send(conn, ["EOSE", sub])
+        else:
+            super()._answer_req(conn, sub, filters)
+
+
 class SearchCase(RelayTestCase):
+    show_all = True  # these tests list apps that have no release event: pass --all unless a class turns it off
+
     def setUp(self):
         super().setUp()
         self.alice, self.bob = market.new_secret(), market.new_secret()
 
-    def search(self, fake, *argv):
-        return run("search", *argv, "--relay", fake.url, "--timeout", "3")
+    def fake(self, **options):
+        fake = SearchFakeRelay(**options)
+        self.addCleanup(fake.stop)
+        return fake
+
+    def search(self, fakes, *argv):
+        """`search` on one fake relay or a list of them."""
+        urls = [f.url for f in (fakes if isinstance(fakes, (list, tuple)) else [fakes])]
+        relays = [a for url in urls for a in ("--relay", url)]
+        return run("search", *argv, *(["--all"] if self.show_all else []), *relays, "--timeout", "3")
 
     def apps(self, fake, *argv):
         """The documented `apps` list of `search --json`, after checking stdout is one JSON document."""
@@ -58,8 +104,24 @@ class SearchCase(RelayTestCase):
     def ids(self, fake, *argv):
         return [a["app_id"] for a in self.apps(fake, *argv)]
 
+    def reqs(self, fake):
+        """Every REQ the fake relay received, in order: ["REQ", sub_id, filter, ...]."""
+        return [m for m in fake.messages if m[0] == "REQ"]
+
+    def filters(self, fake):
+        """Every filter of every REQ the fake relay received, in order (app and search queries carry exactly one
+        filter per REQ, release queries up to RELEASE_BATCH)."""
+        return [f for m in self.reqs(fake) for f in m[2:]]
+
     def last_filter(self, fake):
-        return [m for m in fake.messages if m[0] == "REQ"][-1][2]
+        """The last plain app query (no search key, no release query)."""
+        return [f for f in self.filters(fake) if f.get("kinds") == [market.KIND_APP] and "search" not in f][-1]
+
+    def search_filters(self, fake):
+        return [f for f in self.filters(fake) if "search" in f]
+
+    def release_filters(self, fake):
+        return [f for f in self.filters(fake) if f.get("kinds") == [market.KIND_RELEASE]]
 
 
 class SearchTests(SearchCase):
@@ -182,7 +244,8 @@ class SearchTests(SearchCase):
     def test_unreachable_relays(self):
         fake = self.fake()
         fake.events.append(app_event(self.alice, "org.one", "One"))
-        code, out, err = run("search", "--json", "--relay", fake.url, "--relay", self.dead_url(), "--timeout", "3")
+        code, out, err = run("search", "--json", "--all", "--relay", fake.url, "--relay", self.dead_url(),
+                             "--timeout", "3")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["relays"], 1)  # only the relay that answered
         self.assertEqual([a["app_id"] for a in json.loads(out)["apps"]], ["org.one"])
@@ -202,6 +265,7 @@ class SearchTests(SearchCase):
         fake = self.fake()
         fake.events.append(app_event(self.alice, "org.maps.viewer", "Atlas", "Offline maps", license_id="MIT",
                                      created_at=1234, platforms=(PLATFORM, "android-x86_64")))
+        fake.events.append(release_event(self.alice, "org.maps.viewer"))
         code, out, err = self.search(fake, "--json")
         self.assertEqual((code, err), (0, ""))
         document = json.loads(out)
@@ -211,7 +275,334 @@ class SearchTests(SearchCase):
         self.assertEqual(app, {
             "app_id": "org.maps.viewer", "name": "Atlas", "summary": "Offline maps", "npub": npub_of(self.alice),
             "pubkey": nostr.pubkey_from_secret(self.alice).hex(), "trusted": False,
-            "platforms": [PLATFORM, "android-x86_64"], "license": "MIT", "repository": None, "created_at": 1234})
+            "platforms": [PLATFORM, "android-x86_64"], "license": "MIT", "repository": None, "created_at": 1234,
+            "has_release": True})
+
+
+class Nip50Tests(SearchCase):
+    def test_the_search_filter_is_sent_only_with_text_and_as_its_own_req(self):
+        fake = self.fake()
+        fake.events.append(app_event(self.alice, "org.maps.viewer", "Atlas"))
+        self.ids(fake)
+        self.assertEqual(self.search_filters(fake), [])  # no text, no search filter
+        self.ids(fake, "")
+        self.assertEqual(self.search_filters(fake), [])
+        fake.messages.clear()
+        self.ids(fake, "maps")
+        self.assertEqual(self.search_filters(fake), [
+            {"kinds": [32267], "limit": 100, "#f": [PLATFORM], "search": "maps"}])
+        self.assertEqual(self.last_filter(fake), {"kinds": [32267], "limit": 100, "#f": [PLATFORM]})  # plain one
+        reqs = [m for m in fake.messages if m[0] == "REQ"]
+        self.assertTrue(all(len(m) == 3 for m in reqs))  # one filter per REQ: never combined
+        self.assertEqual(len({m[1] for m in reqs}), len(reqs))
+        fake.messages.clear()
+        self.ids(fake, "maps", "--platform", "any", "--limit", "7")
+        self.assertEqual(self.search_filters(fake), [{"kinds": [32267], "limit": 7, "search": "maps"}])
+
+    def test_a_relay_that_answers_closed_to_the_search_still_gives_its_plain_results(self):
+        fake = self.fake(search_mode="closed")  # like relay.damus.io and nos.lol
+        fake.events.extend([app_event(self.alice, "org.maps.viewer", "Atlas"), app_event(self.alice, "org.x", "X")])
+        code, out, err = self.search(fake, "--json", "maps")
+        self.assertEqual((code, err), (0, ""))
+        document = json.loads(out)
+        self.assertEqual(document["relays"], 1)
+        self.assertEqual([a["app_id"] for a in document["apps"]], ["org.maps.viewer"])
+        self.assertEqual(len(self.search_filters(fake)), 1)  # it was asked, and refused
+
+    def test_nip50_finds_an_app_older_than_the_newest_limit_events(self):
+        fake = self.fake(search_mode="nip50")
+        fake.events.append(app_event(self.alice, "dev.zapstore.app", "Zapstore", created_at=10))
+        fake.events.extend(app_event(self.alice, "org.new%d" % i, "New%d" % i, created_at=1000 + i)
+                           for i in range(3))
+        self.assertEqual(self.ids(fake, "zapstore", "--limit", "2"), ["dev.zapstore.app"])
+        closed = self.fake(search_mode="closed")  # the same relay without NIP-50 cannot see it
+        closed.events.extend(fake.events)
+        self.assertEqual(self.ids(closed, "zapstore", "--limit", "2"), [])
+
+    def test_a_relay_that_ignores_search_changes_nothing(self):
+        fake = self.fake(search_mode="ignore")  # answers the search filter with the unrelated apps
+        fake.events.extend([app_event(self.alice, "org.maps.viewer", "Atlas"), app_event(self.alice, "org.x", "Zeta")])
+        self.assertEqual(self.ids(fake, "atlas"), ["org.maps.viewer"])
+        self.assertEqual(self.ids(fake, "nothing like it"), [])
+
+    def test_the_events_of_both_queries_are_merged_without_duplicates(self):
+        old_style, nip50 = self.fake(search_mode="closed"), self.fake(search_mode="nip50")
+        shared = app_event(self.alice, "org.shared", "Shared maps")
+        only_plain = app_event(self.alice, "org.plain", "Plain maps", created_at=2000)
+        only_search = app_event(self.bob, "org.deep", "Deep maps", created_at=5)
+        old_style.events.extend([shared, only_plain])
+        nip50.events.extend([shared, only_search] + [app_event(self.bob, "org.f%d" % i, "F%d" % i, created_at=900 + i)
+                                                     for i in range(3)])
+        apps = self.apps([old_style, nip50], "maps", "--limit", "2")
+        self.assertEqual(sorted(a["app_id"] for a in apps), ["org.deep", "org.plain", "org.shared"])
+        self.assertEqual(len(apps), 3)  # `shared` came twice (and from two relays), listed once
+
+
+class ReleaseTests(SearchCase):
+    show_all = False
+
+    def seed(self, fake):
+        """alice: `org.a` with a release, `org.b` without; bob: `org.a` without a release."""
+        fake.events.extend([
+            app_event(self.alice, "org.a", "Alpha"), app_event(self.alice, "org.b", "Bravo"),
+            app_event(self.bob, "org.a", "Alpha fork"),
+            release_event(self.alice, "org.a"),
+            release_event(self.bob, "org.other"),  # a release of another app does not count
+            release_event(self.alice, "org.c"),
+        ])
+
+    def test_has_release_is_per_author_and_app(self):
+        fake = self.fake()
+        self.seed(fake)
+        apps = self.apps(fake, "--all")
+        self.assertEqual([(a["npub"], a["app_id"], a["has_release"]) for a in apps], [
+            (npub_of(self.alice), "org.a", True), (npub_of(self.bob), "org.a", False),
+            (npub_of(self.alice), "org.b", False)])
+
+    def test_apps_without_a_release_are_hidden_unless_all(self):
+        fake = self.fake()
+        self.seed(fake)
+        apps = self.apps(fake)
+        self.assertEqual([(a["npub"], a["app_id"], a["has_release"]) for a in apps],
+                         [(npub_of(self.alice), "org.a", True)])
+        code, out, err = self.search(fake)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertIn("Alpha", out)
+        self.assertNotIn("Bravo", out)
+        self.assertIn("2 app(s) without a release hidden", err)
+        code, out, err = self.search(fake, "--all")
+        self.assertEqual((code, len(out.splitlines())), (0, 3))
+        self.assertEqual(len(self.apps(fake, "--all")), 3)
+
+    def test_one_release_query_with_the_listed_authors_and_apps(self):
+        fake = self.fake()
+        self.seed(fake)
+        self.apps(fake, "--all")
+        (flt,) = self.release_filters(fake)
+        self.assertEqual(flt, {"kinds": [30063], "authors": sorted(nostr.pubkey_from_secret(s).hex()
+                                                                    for s in (self.alice, self.bob)),
+                               "#i": ["org.a", "org.b"]})
+        fake.messages.clear()
+        self.assertEqual(self.apps(fake, "--all", "nothing like it"), [])  # no app, so no release query
+        self.assertEqual(self.release_filters(fake), [])
+
+    def test_the_release_query_is_chunked(self):
+        fake = self.fake()
+        fake.events.extend(app_event(self.alice, "org.app%d" % i, "App%d" % i) for i in range(5))
+        fake.events.append(release_event(self.alice, "org.app4"))
+        with mock.patch.object(market, "RELEASE_CHUNK", 2):
+            apps = self.apps(fake, "--all")
+        filters = self.release_filters(fake)
+        self.assertEqual([len(f["#i"]) for f in filters], [2, 2, 1])
+        self.assertEqual(sorted(i for f in filters for i in f["#i"]), ["org.app%d" % i for i in range(5)])
+        self.assertEqual({a["app_id"]: a["has_release"] for a in apps},
+                         {"org.app%d" % i: i == 4 for i in range(5)})
+
+    def release_reqs(self, fake):
+        return [m for m in self.reqs(fake) if m[2].get("kinds") == [market.KIND_RELEASE]]
+
+    def test_the_chunk_filters_travel_together_in_one_req(self):
+        fake = self.fake()
+        fake.events.extend(app_event(self.alice, "org.app%02d" % i, "App%d" % i) for i in range(25))
+        fake.events.append(release_event(self.alice, "org.app24"))
+        apps = self.apps(fake, "--all")  # 25 apps, 10 per chunk: 3 filters, all in one REQ
+        (req,) = self.release_reqs(fake)
+        self.assertEqual([len(f["#i"]) for f in req[2:]], [10, 10, 5])
+        self.assertEqual({a["app_id"]: a["has_release"] for a in apps},
+                         {"org.app%02d" % i: i == 24 for i in range(25)})
+
+    def test_more_filters_than_a_batch_are_split_over_several_reqs(self):
+        fake = self.fake()
+        fake.events.extend(app_event(self.alice, "org.app%02d" % i, "App%d" % i) for i in range(7))
+        fake.events.append(release_event(self.alice, "org.app06"))
+        with mock.patch.object(market, "RELEASE_CHUNK", 1), mock.patch.object(market, "RELEASE_BATCH", 3):
+            apps = self.apps(fake, "--all")
+        self.assertEqual([len(m[2:]) for m in self.release_reqs(fake)], [3, 3, 1])  # 7 filters, at most 3 per REQ
+        self.assertEqual({a["app_id"]: a["has_release"] for a in apps},
+                         {"org.app%02d" % i: i == 6 for i in range(7)})
+        self.assertEqual(market.RELEASE_BATCH, 5)  # the real limit, once the patch is gone
+
+    def test_has_release_is_null_and_nothing_hidden_when_every_relay_failed_the_release_query(self):
+        one, two = self.fake(release_closed=True), self.fake(release_closed=True)
+        for fake in (one, two):
+            self.seed(fake)
+        apps = self.apps([one, two])  # no --all
+        self.assertEqual(len(apps), 3)
+        self.assertEqual([a["has_release"] for a in apps], [None, None, None])
+        code, out, err = self.search([one, two])
+        self.assertEqual((code, len(out.splitlines())), (0, 3))
+        self.assertNotIn("hidden", err)
+
+    def test_a_relay_that_failed_the_release_query_leaves_the_unseen_apps_unknown_and_shown(self):
+        broken, good = self.fake(release_closed=True), self.fake()
+        self.seed(broken)
+        self.seed(good)
+        apps = self.apps([broken, good])  # no --all: nothing may be hidden, the closed relay could hold the release
+        self.assertEqual([(a["app_id"], a["has_release"]) for a in apps],
+                         [("org.a", True), ("org.a", None), ("org.b", None)])
+        self.assertEqual([a["has_release"] for a in self.apps([broken, good], "--all")], [True, None, None])
+        code, out, err = self.search([broken, good])
+        self.assertEqual((code, len(out.splitlines())), (0, 3))
+        self.assertNotIn("hidden", err)
+        only_broken = self.apps(broken)  # nobody answered: the release of the other relay is unknown
+        self.assertEqual([a["has_release"] for a in only_broken], [None, None, None])
+
+    def test_every_relay_answering_without_the_release_gives_false_and_hides_the_app(self):
+        one, two = self.fake(), self.fake()
+        self.seed(one)
+        self.seed(two)
+        apps = self.apps([one, two], "--all")  # both answered EOSE: no release means False
+        self.assertEqual([(a["npub"], a["app_id"], a["has_release"]) for a in apps], [
+            (npub_of(self.alice), "org.a", True), (npub_of(self.bob), "org.a", False),
+            (npub_of(self.alice), "org.b", False)])
+        self.assertEqual([(a["npub"], a["app_id"]) for a in self.apps([one, two])], [(npub_of(self.alice), "org.a")])
+        code, out, err = self.search([one, two])
+        self.assertEqual((code, len(out.splitlines())), (0, 1))
+        self.assertIn("2 app(s) without a release hidden", err)
+
+    def test_a_release_on_a_relay_that_answered_closed_is_not_counted(self):
+        good, broken = self.fake(), self.fake(release_closed=True)
+        self.seed(good)
+        self.seed(broken)
+        apps = {(a["npub"], a["app_id"]): a["has_release"] for a in self.apps([good, broken], "--all")}
+        self.assertTrue(apps[(npub_of(self.alice), "org.a")])  # found on the relay that answered
+        self.assertIsNone(apps[(npub_of(self.alice), "org.b")])  # the closed relay sent nothing: unknown, not False
+
+    def test_the_release_chunk_is_small(self):
+        self.assertEqual(market.RELEASE_CHUNK, 10)
+        self.assertEqual(market.RELEASE_TRUNCATED, 200)
+
+    def test_nothing_found_prints_no_app_found_but_everything_hidden_does_not(self):
+        fake = self.fake()
+        fake.events.append(app_event(self.alice, "org.b", "Bravo"))  # an app event, no release
+        code, out, err = self.search(fake, "bravo")
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("1 app(s) without a release hidden", err)
+        self.assertNotIn("no app found", err)
+        code, out, err = self.search(fake, "--json", "bravo")
+        self.assertEqual((code, json.loads(out)["apps"]), (0, []))
+        self.assertNotIn("no app found", err)
+        code, out, err = self.search(fake, "nothing like it")  # nothing found before hiding
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("no app found", err)
+        self.assertNotIn("hidden", err)
+
+
+class StubSession:
+    """A relay session for market.gather: answers every query with `events` and ends it as `ended`."""
+
+    def __init__(self, events, ended="eose", url="ws://stub"):
+        self.events, self.ended, self.url = events, ended, url
+        self.dropped, self.notice = 0, None
+
+    def query(self, filters):
+        return list(self.events)
+
+
+class TruncatedReleaseTests(unittest.TestCase):
+    """A release answer that may be cut short must not make an unseen app look release-less (it would be hidden)."""
+
+    def setUp(self):
+        self.alice = market.new_secret()
+        self.pub = nostr.pubkey_from_secret(self.alice).hex()
+
+    def apps(self, *app_ids):
+        return [{"app_id": i, "pubkey": self.pub} for i in app_ids]
+
+    def mark(self, session, apps):
+        market.mark_releases([session], apps)
+        return {a["app_id"]: a["has_release"] for a in apps}
+
+    def test_a_normal_small_answer_gives_false_for_unseen_apps(self):
+        session = StubSession([release_event(self.alice, "org.a")])
+        self.assertEqual(self.mark(session, self.apps("org.a", "org.b")), {"org.a": True, "org.b": False})
+
+    def test_an_answer_of_release_truncated_events_leaves_unseen_apps_unknown(self):
+        events = [nostr.sign_event(self.alice, market.KIND_RELEASE, [["d", "org.a@%d" % i], ["i", "org.a"]], "",
+                                   1700000000 + i) for i in range(market.RELEASE_TRUNCATED)]
+        self.assertEqual(self.mark(StubSession(events), self.apps("org.a", "org.b")),
+                         {"org.a": True, "org.b": None})
+        self.assertEqual(self.mark(StubSession(events[:-1]), self.apps("org.a", "org.b")),
+                         {"org.a": True, "org.b": False})  # one below the threshold is still a normal answer
+
+    def test_an_answer_that_ended_with_limit_leaves_unseen_apps_unknown(self):
+        session = StubSession([release_event(self.alice, "org.a")], ended="limit")
+        self.assertEqual(self.mark(session, self.apps("org.a", "org.b")), {"org.a": True, "org.b": None})
+
+    def test_only_the_cut_chunk_is_unknown(self):
+        session = StubSession([release_event(self.alice, "org.a")])
+        calls = []
+        real_query = session.query
+
+        def query(filters):
+            calls.append(filters)
+            session.ended = "limit" if len(calls) == 1 else "eose"
+            return real_query(filters)
+
+        session.query = query
+        with mock.patch.object(market, "RELEASE_CHUNK", 2), mock.patch.object(market, "RELEASE_BATCH", 1):
+            result = self.mark(session, self.apps("org.a", "org.b", "org.c", "org.d"))
+        self.assertEqual(len(calls), 2)  # two chunks, one per REQ here: the first REQ was cut, the second was not
+        self.assertEqual(result, {"org.a": True, "org.b": None, "org.c": False, "org.d": False})
+
+    def test_chunks_in_one_req_share_its_ending(self):
+        session = StubSession([release_event(self.alice, "org.a")], ended="limit")
+        with mock.patch.object(market, "RELEASE_CHUNK", 2):  # both chunks ride in the one REQ that was cut
+            result = self.mark(session, self.apps("org.a", "org.b", "org.c", "org.d"))
+        self.assertEqual(result, {"org.a": True, "org.b": None, "org.c": None, "org.d": None})
+
+    def test_the_truncation_count_only_counts_the_events_of_the_chunk(self):
+        def releases(app_id, n):
+            return [nostr.sign_event(self.alice, market.KIND_RELEASE, [["d", "%s@%d" % (app_id, i)], ["i", app_id]],
+                                     "", 1700000000 + i) for i in range(n)]
+
+        with mock.patch.object(market, "RELEASE_CHUNK", 2), mock.patch.object(market, "RELEASE_TRUNCATED", 3):
+            # two chunks (a, b) and (c, d) in one REQ; 2 + 2 events come back: 4 in all, but 2 for each chunk
+            session = StubSession(releases("org.a", 2) + releases("org.c", 2))
+            self.assertEqual(self.mark(session, self.apps("org.a", "org.b", "org.c", "org.d")),
+                             {"org.a": True, "org.b": False, "org.c": True, "org.d": False})
+            # 3 events for the first chunk reach the threshold: its unseen app is unknown, the other chunk's is not
+            session = StubSession(releases("org.a", 3) + releases("org.c", 1))
+            self.assertEqual(self.mark(session, self.apps("org.a", "org.b", "org.c", "org.d")),
+                             {"org.a": True, "org.b": None, "org.c": True, "org.d": False})
+
+    def test_no_relay_answering_the_req_leaves_every_chunk_unknown(self):
+        session = StubSession([release_event(self.alice, "org.a")], ended="closed")
+        with mock.patch.object(market, "RELEASE_CHUNK", 2):
+            result = self.mark(session, self.apps("org.b", "org.c", "org.d"))
+        self.assertEqual(result, {"org.b": None, "org.c": None, "org.d": None})
+
+    def mark_all(self, sessions, apps):
+        with contextlib.redirect_stderr(io.StringIO()):  # gather reports a failed relay on stderr
+            market.mark_releases(sessions, apps)
+        return {a["app_id"]: a["has_release"] for a in apps}
+
+    def test_one_relay_answers_without_the_release_and_one_fails_the_app_is_unknown(self):
+        failing = StubSession([], url="ws://failing")
+
+        def query(filters):
+            raise market.load_relay().RelayError("wss://failing: the connection is closed")
+
+        failing.query = query
+        answers = StubSession([release_event(self.alice, "org.a")], url="ws://answers")
+        # the relay that answered EOSE without org.b says nothing: only the failed relay could confirm it
+        self.assertEqual(self.mark_all([answers, failing], self.apps("org.a", "org.b")),
+                         {"org.a": True, "org.b": None})
+        for ended in ("closed", "timeout"):  # a relay that was closed or timed out is no answer either
+            self.assertEqual(self.mark_all([answers, StubSession([], ended=ended, url="ws://x")],
+                                           self.apps("org.a", "org.b")), {"org.a": True, "org.b": None})
+
+    def test_both_relays_answering_without_the_release_give_false(self):
+        one, two = StubSession([], url="ws://one"), StubSession([release_event(self.alice, "org.a")], url="ws://two")
+        self.assertEqual(self.mark_all([one, two], self.apps("org.a", "org.b")), {"org.a": True, "org.b": False})
+        self.assertEqual(self.mark_all([one, StubSession([], url="ws://three")], self.apps("org.b")),
+                         {"org.b": False})
+
+    def test_one_relay_cutting_its_answer_short_leaves_the_app_unknown(self):
+        one = StubSession([], url="ws://one")
+        two = StubSession([release_event(self.alice, "org.a")], ended="limit", url="ws://two")
+        self.assertEqual(self.mark_all([one, two], self.apps("org.a", "org.b")), {"org.a": True, "org.b": None})
 
 
 class JsonCommandTests(SearchCase):
