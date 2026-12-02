@@ -31,14 +31,27 @@ Item {
             width: ListView.view.width
             height: 56
 
-            Image {
+            // Same Image as the launcher tile: synchronous (the pixmap provider reads the icon theme, which
+            // is not reliable off the GUI thread), shown only when ready, with the letter tile otherwise.
+            Item {
                 id: appIcon
                 anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
                 width: 36; height: 36
-                sourceSize { width: 72; height: 72 }
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-                source: row.icon !== "" ? "image://icon/" + row.icon : ""
+                Image {
+                    id: appImg
+                    anchors.fill: parent
+                    source: row.icon ? "image://icon/" + row.icon : ""
+                    sourceSize: Qt.size(64, 64)
+                    fillMode: Image.PreserveAspectFit
+                    visible: status === Image.Ready
+                }
+                Text {  // no icon: terminal-style letter
+                    anchors.centerIn: parent
+                    visible: appImg.status !== Image.Ready
+                    text: row.name.charAt(0).toUpperCase()
+                    color: Theme.accent
+                    font { family: Theme.mono; pixelSize: 20; bold: true }
+                }
             }
             Text {
                 anchors { left: appIcon.right; leftMargin: 12; right: tag.left; rightMargin: 8; verticalCenter: parent.verticalCenter }

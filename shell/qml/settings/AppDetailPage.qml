@@ -67,14 +67,25 @@ Item {
             Item {
                 width: parent.width
                 height: 56
-                Image {
+                Item {
                     id: appIcon
                     anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                     width: 48; height: 48
-                    sourceSize { width: 96; height: 96 }
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true
-                    source: page.entry.icon ? "image://icon/" + page.entry.icon : ""
+                    Image {
+                        id: appImg
+                        anchors.fill: parent
+                        source: page.entry.icon ? "image://icon/" + page.entry.icon : ""
+                        sourceSize: Qt.size(64, 64)
+                        fillMode: Image.PreserveAspectFit
+                        visible: status === Image.Ready
+                    }
+                    Text {  // no icon: terminal-style letter
+                        anchors.centerIn: parent
+                        visible: appImg.status !== Image.Ready
+                        text: (page.entry.name ? page.entry.name : page.appId).charAt(0).toUpperCase()
+                        color: Theme.accent
+                        font { family: Theme.mono; pixelSize: 26; bold: true }
+                    }
                 }
                 Column {
                     anchors { left: appIcon.right; leftMargin: 12; right: parent.right; verticalCenter: parent.verticalCenter }

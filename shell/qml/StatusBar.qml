@@ -53,6 +53,10 @@ Rectangle {
         id: load
         anchors { left: brand.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
         spacing: 3
+        // Never under the indicators on the right: with many of them (Bluetooth, location, charging) and a
+        // three-digit CPU figure the row is cut instead of drawn over the signal icon.
+        width: Math.min(implicitWidth, indicators.x - x - 8)
+        clip: true
         LineIcon {
             anchors.verticalCenter: parent.verticalCenter
             width: 12; height: 12
@@ -81,7 +85,7 @@ Rectangle {
     Row {
         id: indicators
         anchors { right: clock.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
-        spacing: 10
+        spacing: 6
 
         // Cellular: four rising bars, shown only while ModemManager has a modem. Bars when registered,
         // the access tech ("4G") next to them; dimmed with a slash when the modem failed (no SIM).
@@ -126,6 +130,17 @@ Rectangle {
             visible: Bluetooth.powered
             anchors.verticalCenter: parent.verticalCenter
             active: Bluetooth.connectedName !== ""
+        }
+
+        // Location: a pin, shown only while Location is on; outlined while searching, filled with a fix.
+        LineIcon {
+            visible: Location.enabled
+            anchors.verticalCenter: parent.verticalCenter
+            width: 12; height: 12
+            name: "location"; color: Theme.text
+            filled: Location.hasFix
+            Accessible.role: Accessible.Indicator
+            Accessible.name: qsTr("Location")
         }
 
         // Battery: an outline whose fill follows the percent (warning colour below 15%), a "+" while the

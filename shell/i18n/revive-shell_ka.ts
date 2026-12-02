@@ -2,6 +2,13 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ka">
 <context>
+    <name>StatusBar</name>
+    <message>
+        <source>Location</source>
+        <translation>მდებარეობა</translation>
+    </message>
+</context>
+<context>
     <name>Dock</name>
     <message>
         <source>Phone</source>
