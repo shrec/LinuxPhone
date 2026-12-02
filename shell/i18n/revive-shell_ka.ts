@@ -27,10 +27,6 @@
 <context>
     <name>Launcher</name>
     <message>
-        <source>System</source>
-        <translation>სისტემა</translation>
-    </message>
-    <message>
         <source>Open apps</source>
         <translation>გახსნილი აპები</translation>
     </message>
@@ -313,6 +309,14 @@
         <translation>Wi-Fi</translation>
     </message>
     <message>
+        <source>bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+    <message>
+        <source>settings</source>
+        <translation>პარამეტრები</translation>
+    </message>
+    <message>
         <source>unavailable</source>
         <translation>მიუწვდომელია</translation>
     </message>
@@ -325,60 +329,8 @@
         <translation>არ არის დაკავშირებული</translation>
     </message>
     <message>
-        <source>theme %1</source>
-        <translation>თემა %1</translation>
-    </message>
-    <message>
-        <source>language %1</source>
-        <translation>ენა %1</translation>
-    </message>
-    <message>
-        <source>networks</source>
-        <translation>ქსელები</translation>
-    </message>
-    <message>
-        <source>scanning...</source>
-        <translation>ძებნა...</translation>
-    </message>
-    <message>
-        <source>scan</source>
-        <translation>ძებნა</translation>
-    </message>
-    <message>
-        <source>wifi unavailable</source>
-        <translation>Wi-Fi მიუწვდომელია</translation>
-    </message>
-    <message>
-        <source>wifi off</source>
-        <translation>Wi-Fi გამორთულია</translation>
-    </message>
-    <message>
-        <source>connecting to %1...</source>
-        <translation>უკავშირდება: %1...</translation>
-    </message>
-    <message>
-        <source>connected: %1</source>
-        <translation>დაკავშირებულია: %1</translation>
-    </message>
-    <message>
         <source>connected</source>
         <translation>დაკავშირებულია</translation>
-    </message>
-    <message>
-        <source>passphrase</source>
-        <translation>პაროლი</translation>
-    </message>
-    <message>
-        <source>Connect</source>
-        <translation>დაკავშირება</translation>
-    </message>
-    <message>
-        <source>Cancel</source>
-        <translation>გაუქმება</translation>
-    </message>
-    <message>
-        <source>no networks, try scan</source>
-        <translation>ქსელები ვერ მოიძებნა, სცადე ძებნა</translation>
     </message>
     <message>
         <source>tap again</source>
@@ -433,10 +385,6 @@
         <translation>ჩაკეტილი</translation>
     </message>
     <message>
-        <source>auto</source>
-        <translation>ავტო</translation>
-    </message>
-    <message>
         <source>notifications</source>
         <translation>შეტყობინებები</translation>
     </message>
@@ -444,9 +392,263 @@
         <source>clear all</source>
         <translation>ყველას გასუფთავება</translation>
     </message>
+</context>
+<context>
+    <name>Settings</name>
     <message>
-        <source>Screen lock PIN</source>
-        <translation>ეკრანის დაბლოკვის PIN</translation>
+        <source>Settings</source>
+        <translation>პარამეტრები</translation>
+    </message>
+    <message>
+        <source>Wi-Fi</source>
+        <translation>Wi-Fi</translation>
+    </message>
+    <message>
+        <source>Bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>ეკრანი</translation>
+    </message>
+    <message>
+        <source>Sound</source>
+        <translation>ხმა</translation>
+    </message>
+    <message>
+        <source>Lock screen</source>
+        <translation>ეკრანის დაბლოკვა</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>ენა</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation>სისტემა</translation>
+    </message>
+    <message>
+        <source>unavailable</source>
+        <translation>მიუწვდომელია</translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation>გამორთულია</translation>
+    </message>
+    <message>
+        <source>not connected</source>
+        <translation>არ არის დაკავშირებული</translation>
+    </message>
+    <message>
+        <source>PIN is set</source>
+        <translation>PIN დაყენებულია</translation>
+    </message>
+    <message>
+        <source>no PIN set</source>
+        <translation>PIN არ არის დაყენებული</translation>
+    </message>
+    <message>
+        <source>back</source>
+        <translation>უკან</translation>
+    </message>
+    <message>
+        <source>Pairing request</source>
+        <translation>დაწყვილების მოთხოვნა</translation>
+    </message>
+    <message>
+        <source>Pair with %1? Check that both screens show this code:</source>
+        <translation>დააწყვილოთ %1-თან? შეამოწმეთ, რომ ორივე ეკრანზე ერთი და იგივე კოდია:</translation>
+    </message>
+    <message>
+        <source>Pair with %1?</source>
+        <translation>დააწყვილოთ %1-თან?</translation>
+    </message>
+    <message>
+        <source>Yes</source>
+        <translation>დიახ</translation>
+    </message>
+    <message>
+        <source>No</source>
+        <translation>არა</translation>
+    </message>
+</context>
+<context>
+    <name>WifiPage</name>
+    <message>
+        <source>on</source>
+        <translation>ჩართულია</translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation>გამორთულია</translation>
+    </message>
+    <message>
+        <source>scanning...</source>
+        <translation>ძებნა...</translation>
+    </message>
+    <message>
+        <source>scan</source>
+        <translation>ძებნა</translation>
+    </message>
+    <message>
+        <source>wifi unavailable</source>
+        <translation>Wi-Fi მიუწვდომელია</translation>
+    </message>
+    <message>
+        <source>wifi off</source>
+        <translation>Wi-Fi გამორთულია</translation>
+    </message>
+    <message>
+        <source>connecting to %1...</source>
+        <translation>უკავშირდება: %1...</translation>
+    </message>
+    <message>
+        <source>connected: %1</source>
+        <translation>დაკავშირებულია: %1</translation>
+    </message>
+    <message>
+        <source>connected</source>
+        <translation>დაკავშირებულია</translation>
+    </message>
+    <message>
+        <source>forget</source>
+        <translation>დავიწყება</translation>
+    </message>
+    <message>
+        <source>passphrase</source>
+        <translation>პაროლი</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>დაკავშირება</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>გაუქმება</translation>
+    </message>
+    <message>
+        <source>no networks, try scan</source>
+        <translation>ქსელები ვერ მოიძებნა, სცადე ძებნა</translation>
+    </message>
+</context>
+<context>
+    <name>BluetoothPage</name>
+    <message>
+        <source>on</source>
+        <translation>ჩართულია</translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation>გამორთულია</translation>
+    </message>
+    <message>
+        <source>stop</source>
+        <translation>შეჩერება</translation>
+    </message>
+    <message>
+        <source>scan</source>
+        <translation>ძებნა</translation>
+    </message>
+    <message>
+        <source>bluetooth unavailable</source>
+        <translation>Bluetooth მიუწვდომელია</translation>
+    </message>
+    <message>
+        <source>bluetooth off</source>
+        <translation>Bluetooth გამორთულია</translation>
+    </message>
+    <message>
+        <source>scanning...</source>
+        <translation>ძებნა...</translation>
+    </message>
+    <message>
+        <source>connected: %1</source>
+        <translation>დაკავშირებულია: %1</translation>
+    </message>
+    <message>
+        <source>not connected</source>
+        <translation>არ არის დაკავშირებული</translation>
+    </message>
+    <message>
+        <source>paired devices</source>
+        <translation>დაწყვილებული მოწყობილობები</translation>
+    </message>
+    <message>
+        <source>found devices</source>
+        <translation>ნაპოვნი მოწყობილობები</translation>
+    </message>
+    <message>
+        <source>connected</source>
+        <translation>დაკავშირებულია</translation>
+    </message>
+    <message>
+        <source>paired</source>
+        <translation>დაწყვილებულია</translation>
+    </message>
+    <message>
+        <source>pair</source>
+        <translation>დაწყვილება</translation>
+    </message>
+    <message>
+        <source>disconnect</source>
+        <translation>გათიშვა</translation>
+    </message>
+    <message>
+        <source>connect</source>
+        <translation>დაკავშირება</translation>
+    </message>
+    <message>
+        <source>forget</source>
+        <translation>დავიწყება</translation>
+    </message>
+    <message>
+        <source>no devices, try scan</source>
+        <translation>მოწყობილობები ვერ მოიძებნა, სცადე ძებნა</translation>
+    </message>
+</context>
+<context>
+    <name>DisplayPage</name>
+    <message>
+        <source>brightness</source>
+        <translation>სიკაშკაშე</translation>
+    </message>
+    <message>
+        <source>auto</source>
+        <translation>ავტო</translation>
+    </message>
+    <message>
+        <source>rotation</source>
+        <translation>ბრუნვა</translation>
+    </message>
+    <message>
+        <source>rotate</source>
+        <translation>ბრუნვა</translation>
+    </message>
+    <message>
+        <source>locked</source>
+        <translation>ჩაკეტილი</translation>
+    </message>
+    <message>
+        <source>theme</source>
+        <translation>თემა</translation>
+    </message>
+</context>
+<context>
+    <name>SoundPage</name>
+    <message>
+        <source>volume</source>
+        <translation>ხმა</translation>
+    </message>
+</context>
+<context>
+    <name>LockPage</name>
+    <message>
+        <source>PIN is set</source>
+        <translation>PIN დაყენებულია</translation>
+    </message>
+    <message>
+        <source>no PIN set</source>
+        <translation>PIN არ არის დაყენებული</translation>
     </message>
     <message>
         <source>set</source>
@@ -477,6 +679,10 @@
         <translation>კარგი</translation>
     </message>
     <message>
+        <source>Cancel</source>
+        <translation>გაუქმება</translation>
+    </message>
+    <message>
         <source>Wrong PIN</source>
         <translation>არასწორი PIN</translation>
     </message>
@@ -499,6 +705,17 @@
     <message>
         <source>Checking...</source>
         <translation>მოწმდება...</translation>
+    </message>
+</context>
+<context>
+    <name>SystemPage</name>
+    <message>
+        <source>What works on this phone, and the live values of each part.</source>
+        <translation>რა მუშაობს ამ ტელეფონზე და თითოეული ნაწილის მიმდინარე მონაცემები.</translation>
+    </message>
+    <message>
+        <source>open system dashboard</source>
+        <translation>სისტემის პანელის გახსნა</translation>
     </message>
 </context>
 <context>

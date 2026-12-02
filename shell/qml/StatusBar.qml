@@ -121,6 +121,13 @@ Rectangle {
             }
         }
 
+        // Bluetooth: the rune, shown while the adapter is on; accent while a device is connected.
+        BluetoothIcon {
+            visible: Bluetooth.powered
+            anchors.verticalCenter: parent.verticalCenter
+            active: Bluetooth.connectedName !== ""
+        }
+
         // Battery: an outline whose fill follows the percent (warning colour below 15%), a "+" while the
         // charger is connected, then the number. All values come from Revive.System.
         Row {

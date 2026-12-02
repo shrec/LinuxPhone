@@ -137,7 +137,7 @@ An unknown backend id logs a warning and falls back to the default backend.
 | | `state` | the station state as the backend reports it (`connected`, `disconnected`, ...) |
 | | `connectingName` | SSID while a `connectTo` runs, `""` otherwise |
 | | `lastError` | text of the last failed request (`"what: reason"`), `""` otherwise |
-| | `active` | writable: set it while the quick settings panel is open; becoming true reads the device again |
+| | `active` | writable: set it while the quick settings shade or Settings is open; becoming true reads the device again |
 | | networks model | `Wifi` is also the list model of the visible networks (sorted: connected first, then strongest). Roles `name`, `path`, `bars` (0-4), `strength` (dBm), `secured`, `known` (a saved profile exists), `connected` |
 | | `scan()`, `setPowered(bool)` | scan for networks / switch the radio |
 | | `connectTo(path, passphrase)` | connects to the network with that object path (`path` role, SSIDs are not unique); an empty passphrase for open or saved networks; one connect at a time |
@@ -198,8 +198,8 @@ icon, and quick settings say "no SIM" ("SIM არ არის" in Georgian).
 
 `Bluetooth` scans for devices, pairs, connects and forgets them. It is built like `Wifi`: the front class
 `BluetoothService` (`shell/system/bluetoothservice.*`) holds the properties and the list model, the backend
-(`BluetoothBackend` in `shell/system/backend.h`) is the transport. There is no UI in this layer; the Settings
-panel builds on it. Measured on the Mi A2: controller `hci0` (WCN3990), BlueZ 5.88, `bluetooth.service` active.
+(`BluetoothBackend` in `shell/system/backend.h`) is the transport. There is no UI in this layer; Settings >
+Bluetooth builds on it (see "The Settings window" below). Measured on the Mi A2: controller `hci0` (WCN3990), BlueZ 5.88, `bluetooth.service` active.
 
 ```qml
 ListView { model: Bluetooth; delegate: Text { required property string name; text: name } }
@@ -275,6 +275,29 @@ Tests: `tst_bluetooth` (Linux only, because it compiles `bluetoothservice.cpp` n
 covers power, the discovery timeout (a short injected one, `setDiscoveryTimeoutMs`), list updates and order,
 pair / connect / disconnect / forget, a confirmation that is accepted or rejected and reaches the backend, and a
 cancel. It needs neither BlueZ nor a D-Bus connection.
+
+### The Settings window
+
+`shell/qml/Settings.qml` is a full-screen window like the dashboard (`Main.qml` owns it: layer-shell top layer,
+mapped above the launcher and the apps, the status bar and the home strip stay visible; it takes the keyboard on
+demand so a passphrase or PIN can be typed). It opens from the gear in the quick settings shade, or from the label
+part of the Wi-Fi / Bluetooth tile (that opens the page). A list of sections, each with its page in
+`shell/qml/settings/`; the back control goes from a page to the list and, from the list, closes Settings; the home
+gesture closes it from anywhere. Settings never opens while the phone is locked (the gear is hidden, `openSettings`
+refuses) and locking closes it. It reads only `Revive.System`:
+
+| section | page | uses |
+| --- | --- | --- |
+| Wi-Fi | `WifiPage.qml` | `Wifi`: switch, scan, the network list, passphrase entry, forget (`Wifi.active` is set while Settings or the shade is open) |
+| Bluetooth | `BluetoothPage.qml` | `Bluetooth`: switch, scan, paired devices (connect, disconnect, forget), found devices (pair). The pairing question (`confirmationRequested` -> yes / no -> `confirmPairing`; `confirmationCancelled` removes it) is asked by `Settings.qml` over every page, and a pending one is refused when Settings closes or the phone locks |
+| Display | `DisplayPage.qml` | `Display` brightness with `AmbientLight.autoBrightness`, `Orientation.locked`, `ThemeModel` |
+| Sound | `SoundPage.qml` | `Audio.volume`, `Audio.setVolume` |
+| Lock screen | `LockPage.qml` | `LockPin` (set, change, remove with the same lockout handling as before) |
+| Language | `LanguagePage.qml` | `LanguageModel` |
+| System | `SystemPage.qml` | opens the dashboard. The device API has no device name, kernel or revive version yet, so none is shown |
+
+The quick settings shade keeps notifications, the Wi-Fi and Bluetooth tiles, the brightness and volume sliders,
+the rotation chip and the power buttons.
 
 ### Orientation and screen rotation
 
@@ -392,8 +415,8 @@ Permissions: the shell runs as the session user. `rootfs/etc/udev/rules.d/70-rev
 
 `shell/qml/Dashboard.qml` is a full-screen window like the launcher (`Main.qml` owns it: layer-shell top layer,
 mapped above the launcher and the apps; the status bar and the home strip stay visible). It opens when the CPU /
-RAM figures of the status bar are tapped (a tap anywhere else on the bar still pulls the shade down) and from the
-"System" tile that comes first in the launcher; the back control closes it, and so does the home gesture. It
+RAM figures of the status bar are tapped (a tap anywhere else on the bar still pulls the shade down) and from
+Settings > System (the launcher has no System tile any more); the back control closes it, and so does the home gesture. It
 reads only `Revive.System`, never sysfs, and sets `Sensors.active` and `SystemStats.active` only while it is open.
 
 One card per part, each with a badge: **works** (accent colour: it gives values), **no data** (it exists, but gives

@@ -4,7 +4,6 @@ import Revive.Shell
 Item {
     id: root
     signal launch(string appId)
-    signal systemRequested()  // the "System" tile: open the system dashboard
     signal activateWindow(int row)  // an "Open apps" entry: bring that window up
 
     // Bumped on every AppModel reload so entries read through it (names in a new language, icons) refresh.
@@ -39,10 +38,6 @@ Item {
     function requestLaunch(appId) {
         if (appId === "" || multiTouch || AppModel.launchingAppId !== "") return
         root.launch(appId)
-    }
-    function systemTapped() {
-        if (multiTouch || AppModel.launchingAppId !== "") return
-        root.systemRequested()
     }
 
     HomeClock {
@@ -143,10 +138,10 @@ Item {
         }
     }
 
-    // Home pages: one horizontal page per swipe, cells in row-major order (A B C D on the first row). The
-    // "System" tile is cell 0, then the apps in AppModel order; it is not part of AppModel, so the cell
-    // index is shifted by one. As many rows as fit between the open-apps strip and the page dots, so no row
-    // is ever clipped; the page size follows the orientation and the open-apps strip.
+    // Home pages: one horizontal page per swipe, cells in row-major order (A B C D on the first row), the
+    // apps in AppModel order (the system dashboard is in Settings and the status bar, not in the grid). As
+    // many rows as fit between the open-apps strip and the page dots, so no row is ever clipped; the page
+    // size follows the orientation and the open-apps strip.
     ListView {
         id: pages
         anchors { top: openApps.bottom; bottom: dots.top; left: parent.left; right: parent.right
@@ -169,7 +164,7 @@ Item {
         readonly property real cellHeight: tileSize + 16 + 22
         readonly property int rows: Math.max(1, Math.floor(height / cellHeight))
         readonly property int perPage: columns * rows
-        readonly property int total: AppModel.count + 1  // the System tile + the apps
+        readonly property int total: AppModel.count  // the apps
         readonly property int pageCount: Math.max(1, Math.ceil(total / perPage))
         onPageCountChanged: if (currentIndex >= pageCount) currentIndex = pageCount - 1
 
@@ -185,12 +180,11 @@ Item {
                     id: cell
                     required property int index
                     readonly property int cellIndex: page.index * pages.perPage + index
-                    readonly property bool isSystem: cellIndex === 0
                     // Reading root.revision re-reads the entry when the app list reloads (new language, new app).
-                    readonly property var info: { root.revision; return isSystem ? ({}) : AppModel.get(cellIndex - 1) }
+                    readonly property var info: { root.revision; return AppModel.get(cellIndex) }
                     readonly property string appId: info.appId ?? ""
                     readonly property string icon: info.icon ?? ""
-                    readonly property string label: isSystem ? qsTr("System") : (info.name ?? "")
+                    readonly property string label: info.name ?? ""
                     x: (index % pages.columns) * pages.cellWidth
                     y: Math.floor(index / pages.columns) * pages.cellHeight
                     width: pages.cellWidth; height: pages.cellHeight
@@ -201,23 +195,17 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         radius: 14; color: Theme.panel
                         border { color: tap.pressed ? Theme.accent : Theme.dim; width: 1 }
-                        LineIcon {  // System dashboard: CPU, memory, battery, sensors, radios ... (Dashboard.qml)
-                            visible: cell.isSystem
-                            anchors.centerIn: parent
-                            width: Math.round(parent.width * 0.55); height: width
-                            name: "system"
-                        }
                         Image {
                             id: img
                             anchors { fill: parent; margins: 10 }
-                            source: !cell.isSystem && cell.icon ? "image://icon/" + cell.icon : ""
+                            source: cell.icon ? "image://icon/" + cell.icon : ""
                             sourceSize: Qt.size(64, 64)
                             fillMode: Image.PreserveAspectFit
                             visible: status === Image.Ready
                         }
                         Text {  // no icon: terminal-style letter tile
                             anchors.centerIn: parent
-                            visible: !cell.isSystem && img.status !== Image.Ready
+                            visible: img.status !== Image.Ready
                             text: cell.label.charAt(0).toUpperCase()
                             color: Theme.accent
                             font { family: Theme.mono; pixelSize: 26; bold: true }
@@ -237,7 +225,7 @@ Item {
                         id: tap
                         gesturePolicy: TapHandler.ReleaseWithinBounds
                         onPressedChanged: root.fingerChanged(pressed)
-                        onTapped: cell.isSystem ? root.systemTapped() : root.requestLaunch(cell.appId)
+                        onTapped: root.requestLaunch(cell.appId)
                     }
                 }
             }

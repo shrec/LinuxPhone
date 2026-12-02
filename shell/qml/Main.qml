@@ -12,18 +12,41 @@ QtObject {
     // in the top layer and is mapped only while home.
     property bool home: true
     // The system dashboard (Dashboard.qml) is open: a full-screen window above the launcher and the apps.
-    // Opened from the status bar (CPU / RAM figures) and the launcher's System tile, closed by its back
+    // Opened from the status bar (CPU / RAM figures) and from Settings > System, closed by its back
     // control or the home gesture.
     property bool dashboardOpen: false
+    // Settings (Settings.qml) is open: a full-screen window like the dashboard. Opened from the quick
+    // settings gear or a tile label (openSettings), closed by its back control, the home gesture or locking.
+    property bool settingsOpen: false
+    // Hide the keyboard Settings may have left up (a passphrase or PIN was being typed).
+    onSettingsOpenChanged: if (!settingsOpen) Osk.hide()
+    // Opens Settings on `page` ("wifi", "bluetooth", ... or "" for the list) and closes the shade. Not while
+    // locked. The dashboard is closed first, so Settings is mapped above it (map order decides stacking).
+    function openSettings(page) {
+        if (locked)
+            return
+        dashboardOpen = false
+        settingsPanel.page = page
+        settingsOpen = true
+        settleShade(false)
+    }
+    // The Wi-Fi model scans and re-reads while the shade or Settings is on screen.
+    property Binding wifiClaim: Binding {
+        target: Wifi
+        property: "active"
+        value: root.shadeMapped || root.settingsOpen
+    }
     // Going home: the app behind the launcher may keep keyboard focus (the home layer windows never
     // take it), so its on-screen keyboard would stay up over the launcher. Hide it; it comes back on
     // the next text-input focus.
     // Leaving home hides the launcher and its starting splash, so a launch still pending (a window of
     // another app came first, or the app's app_id matches no desktop entry) is over too.
-    onHomeChanged: if (home) { Osk.hide(); dashboardOpen = false } else { AppModel.clearLaunch() }
+    onHomeChanged: if (home) { Osk.hide(); dashboardOpen = false; settingsOpen = false } else { AppModel.clearLaunch() }
     // Locked = the lock screen (LockScreen.qml) covers everything below the status bar. The phone boots
     // locked and locks whenever the screen turns off; a swipe up unlocks, or asks for the PIN when one is set.
     property bool locked: true
+    // Locking closes Settings: it must never stay open over the lock screen.
+    onLockedChanged: if (locked) settingsOpen = false
     // The keyboard may still be up in the app behind the lock screen: hide it when locking. It comes back
     // on the next text-input focus.
     property Connections lockOnScreenOff: Connections {
@@ -120,7 +143,6 @@ QtObject {
                     AppModel.launch(appId)
                 }
             }
-            onSystemRequested: root.dashboardOpen = true
             onActivateWindow: (row) => {
                 root.home = false  // same state change as a launcher tap; the window is already running
                 ToplevelModel.activateAt(row)
@@ -142,6 +164,32 @@ QtObject {
             anchors.fill: parent
             active: root.dashboardOpen
             onCloseRequested: root.dashboardOpen = false
+        }
+    }
+
+    // Settings: full screen like the dashboard, same layer and the same map-order rule: opening Settings
+    // closes the dashboard first (openSettings), so Settings maps above it, and Settings > System then opens
+    // the dashboard, which maps later and so covers Settings; closing the dashboard shows Settings again.
+    // The status bar and the home strip stay visible; the back control closes it from the list, the home
+    // gesture closes it from anywhere, and locking closes it (never open over the lock screen, which is an
+    // overlay anyway). It takes the keyboard (on demand) only on the Wi-Fi and lock screen pages, where a
+    // passphrase or a PIN is typed: mapped with on-demand keyboard it raised the on-screen keyboard over the
+    // list (measured on the Mi A2), and layer-shell-qt applies the change to the mapped surface.
+    property Window settingsWindow: Window {
+        color: Theme.background
+        LayerShell.Window.layer: LayerShell.Window.LayerTop
+        LayerShell.Window.keyboardInteractivity: (settingsPanel.page === "wifi" || settingsPanel.page === "lock")
+            ? LayerShell.Window.KeyboardInteractivityOnDemand : LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
+        visible: root.settingsOpen
+
+        Settings {
+            id: settingsPanel
+            anchors.fill: parent
+            active: root.settingsOpen
+            locked: root.locked
+            onCloseRequested: root.settingsOpen = false
+            onDashboardRequested: root.dashboardOpen = true
         }
     }
 
@@ -167,15 +215,16 @@ QtObject {
             // activeTranslation is already reset when `active` turns false, so keep the last value.
             property real lastDy: 0
             onActiveTranslationChanged: lastDy = activeTranslation.y
-            // The home gesture also closes the system dashboard, wherever it was opened from.
+            // The home gesture also closes the system dashboard and Settings, wherever they were opened from.
             // It also ends a pending launch (the starting splash), so a swipe home always frees the launcher.
-            onActiveChanged: if (!active && lastDy < -60) { AppModel.clearLaunch(); root.dashboardOpen = false; root.home = true }
+            onActiveChanged: if (!active && lastDy < -60) { AppModel.clearLaunch(); root.dashboardOpen = false; root.settingsOpen = false; root.home = true }
         }
     }
 
     // Quick settings shade: a full-screen overlay below the bar, mapped while it is dragged, animating
-    // or open. The only shell window that takes the keyboard (on demand), so the on-screen keyboard can
-    // type a Wi-Fi passphrase.
+    // or open. It only holds quick things (notifications, tiles, sliders, power buttons) and a gear that
+    // opens Settings (Settings.qml, settingsWindow above); no text is typed in it. Its keyboard mode is
+    // kept on demand like the Settings window's.
     property Window quickWindow: Window {
         color: "transparent"
         LayerShell.Window.layer: LayerShell.Window.LayerOverlay
@@ -191,6 +240,7 @@ QtObject {
             open: root.shadeMapped
             locked: root.locked
             onCloseRequested: root.settleShade(false)
+            onSettingsRequested: (page) => root.openSettings(page)
             onDragStarted: root.dragShadeStart()
             onDragMoved: (dy) => root.dragShadeMove(dy)
             onDragFinished: (dy, vy) => root.dragShadeEnd(dy, vy)
@@ -218,6 +268,7 @@ QtObject {
                 }
             }
             root.dashboardOpen = false
+            root.settingsOpen = false
             root.home = false
             if (!LockPin.hasPin)
                 root.locked = false

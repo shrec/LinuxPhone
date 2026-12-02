@@ -5,7 +5,7 @@ import Revive.Shell
 // A line icon drawn as QtQuick.Shapes, by default in the theme's accent colour, so it follows the theme
 // (readable in revive-dark and revive-light). The path data is a 24x24 design (stroke 1.75, round caps
 // and joins) scaled to the item size. `name` is one of phone, messages, contacts, camera, cpu, ram, system,
-// speaker.
+// speaker, gear.
 Item {
     id: icon
     property string name: ""
@@ -29,7 +29,10 @@ Item {
                    "M6 11h2.5l1.5-3.5 3 7 1.5-3.5H18M9 20.5h6M12 17v3.5"],
         // speaker: a cone with its box, and two sound waves
         "speaker": ["M4 9.5h3.5L12 5.5v13l-4.5-4H4z",
-                    "M15.5 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"]
+                    "M15.5 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"],
+        // gear (Settings): a ring with a small hub, and eight teeth around it
+        "gear": ["M6 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0z M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0z",
+                 "M12 2.5V6M12 18v3.5M2.5 12H6M18 12h3.5M16.2 7.8l2.5-2.5M7.8 7.8L5.3 5.3M16.2 16.2l2.5 2.5M7.8 16.2l-2.5 2.5"]
     })
     readonly property var paths: pathData[name] !== undefined ? pathData[name] : []
 
