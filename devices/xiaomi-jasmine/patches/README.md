@@ -58,3 +58,23 @@
   The ASI word length (32/16 bit) and the WCLK divider (64/32) made no difference. As a reference,
   the earpiece (PM660L codec) played the same tone cleanly into the same mic. The owner confirmed
   by ear that music and YouTube now sound right.
+
+## 0005-asoc-qdsp6-q6voice-call-audio.patch
+
+- **Source:** Stephan Gerhold's q6voice series from
+  [msm8916-mainline/linux](https://github.com/msm8916-mainline/linux) (wip/msm8916/7.3), plus SDM660
+  routes: microphones on LPI_MI2S_TX_3, earpiece on LPI_MI2S_RX_0, the MVM/CVS/CVP APR services in
+  sdm630.dtsi and a CS-Voice front end on the Mi A2 sound card.
+- **Why:** call audio runs inside the ADSP; userspace (`q6voiced`, see `device.conf`) opens the
+  CS-Voice PCM while ModemManager reports a call.
+- **Measured** on the Mi A2 on 2026-12-02: the q6voice modules load, the sound card shows
+  `00-02: CS-Voice`, `q6voiced.service` runs. Not yet tested in a real call (no SIM in the phone).
+
+## 0006-media-jasmine-cameras-m0rf30-pr267.patch
+
+- **Source:** Gianluca Boiano (@M0Rf30), [sdm660-mainline#267](https://github.com/sdm660-mainline/linux/pull/267):
+  Sony IMX486 and IMX376 drivers, the DW9763/DW9768 focus actuator, SDM660 CAMSS fixes and the
+  Mi A2 camera nodes.
+- **Measured** on the Mi A2 on 2026-12-02: `imx486 3-0010`, `imx376 2-001a`, `imx376 3-001a` and
+  both actuators bind (they read their chip IDs), `/dev/media0` and the CAMSS video nodes appear.
+  No picture captured yet (needs a libcamera pipeline).

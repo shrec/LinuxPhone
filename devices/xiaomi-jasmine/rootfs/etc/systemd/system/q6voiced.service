@@ -1,0 +1,11 @@
+[Unit]
+Description=Call audio: start the ADSP voice stream while a call is active (q6voiced)
+After=ModemManager.service sound.target
+
+[Service]
+# CS-Voice is the third front end of the Mi A2 sound card (after MultiMedia1 and MultiMedia2).
+ExecStart=/usr/bin/q6voiced hw:0,2
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
