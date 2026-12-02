@@ -92,7 +92,9 @@ for a in $APPS; do
       [ -f "$SRC/out/atl/atl-stage.tar.gz" ] && [ -s "$SRC/out/atl/runtime-packages.txt" ] \
         || { echo "android: out/atl/{atl-stage.tar.gz,runtime-packages.txt} missing" >&2; exit 1; }
       APP_PKGS+=,$(grep -v '^$' "$SRC/out/atl/runtime-packages.txt" | paste -sd,)
-      # revive-android (tools/atl) runs apps in bubblewrap behind a filtered xdg-dbus-proxy; it is a Python 3 script
+      # revive-android (tools/atl) runs apps in bubblewrap behind a filtered xdg-dbus-proxy; it is a Python 3 program:
+      # the launcher and revive_android.py side by side in /usr/lib/revive/android, /usr/bin/revive-android a relative
+      # symlink to the launcher (like revive-market below), revive_port.py in /usr/lib/revive
       APP_PKGS+=,bubblewrap,xdg-dbus-proxy,python3
       # revive-market (tools/market): the launcher and its modules (revive_market.py, nostr.py, ...) side by side in
       # /usr/lib/revive/market; the launcher is found through the /usr/bin symlink (it resolves its own path and
@@ -110,8 +112,12 @@ for a in $APPS; do
       # tr -d '\r': a CRLF checkout on a Windows host must not break the #! line
       ANDROID_HOOK=(--customize-hook="tar -C \"\$1\" --no-same-owner --no-overwrite-dir -xzf \"$SRC/out/atl/atl-stage.tar.gz\" \
         && chroot \"\$1\" ldconfig" \
-        --customize-hook="mkdir -p \"\$1/usr/lib/revive\" \
-        && tr -d '\r' < \"$SRC/tools/atl/revive-android\" > \"\$1/usr/bin/revive-android\" && chmod 0755 \"\$1/usr/bin/revive-android\" \
+        --customize-hook="mkdir -p \"\$1/usr/bin\" \"\$1/usr/lib/revive/android\" \
+        && for f in revive-android revive_android.py; do \
+             tr -d '\r' < \"$SRC/tools/atl/\$f\" > \"\$1/usr/lib/revive/android/\$f\" || exit 1; done \
+        && chmod 0755 \"\$1/usr/lib/revive/android/revive-android\" \
+        && chmod 0644 \"\$1/usr/lib/revive/android/revive_android.py\" \
+        && ln -sfn ../lib/revive/android/revive-android \"\$1/usr/bin/revive-android\" \
         && tr -d '\r' < \"$SRC/tools/revive-port/revive-port.py\" > \"\$1/usr/lib/revive/revive_port.py\" && chmod 0644 \"\$1/usr/lib/revive/revive_port.py\"" \
         --customize-hook="SRC=\"$SRC\"; $MARKET_INSTALL") ;;
     dotnet)

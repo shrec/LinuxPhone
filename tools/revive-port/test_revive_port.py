@@ -134,6 +134,8 @@ def build_axml(root, utf8=False):
             name = sidx(key.split(":")[-1])
             if isinstance(value, bool):
                 raw, dtype, data = -1, 0x12, 0xFFFFFFFF if value else 0
+            elif isinstance(value, Ref):  # @0x7f... : a reference into resources.arsc
+                raw, dtype, data = -1, 0x01, int(value)
             elif isinstance(value, int):
                 raw, dtype, data = -1, 0x10, value
             else:
@@ -165,6 +167,95 @@ def build_axml(root, utf8=False):
     pool = struct.pack("<HHIIIIII", 0x001, 28, start + len(blob), len(blobs), 0, 0x100 if utf8 else 0, start, 0)
     pool += b"".join(struct.pack("<I", o) for o in offsets) + blob
     return struct.pack("<HHI", 0x003, 8, 8 + len(pool) + len(body)) + pool + body
+
+
+class Ref(int):
+    """An attribute value that is a resource reference (TYPE_REFERENCE) for build_axml: Ref(0x7F020000)."""
+
+
+def _pool(strings, utf8=False):
+    """A string pool chunk (UTF-8 strings must be shorter than 128 bytes here)."""
+    blobs = []
+    for s in strings:
+        if utf8:
+            b = s.encode("utf-8")
+            blobs.append(bytes([len(s), len(b)]) + b + b"\0")
+        else:
+            blobs.append(struct.pack("<H", len(s)) + s.encode("utf-16-le") + b"\0\0")
+    offsets, pos = [], 0
+    for b in blobs:
+        offsets.append(pos)
+        pos += len(b)
+    blob = b"".join(blobs)
+    blob += b"\0" * (-len(blob) % 4)
+    start = 28 + 4 * len(blobs)
+    pool = struct.pack("<HHIIIIII", 0x001, 28, start + len(blob), len(blobs), 0, 0x100 if utf8 else 0, start, 0)
+    return pool + b"".join(struct.pack("<I", o) for o in offsets) + blob
+
+
+def build_arsc(types, package_id=0x7F, utf8=False):
+    """A minimal valid resources.arsc with one package.
+    types: [(type name, [(entry name, [(config, value), ...])])]; type ids are 1, 2, ... and entry ids 0, 1, ...
+    config: None (the default configuration) or {"language": "ka", "country": "GE", "density": 320}.
+    value: ("string", text) and ("file", path) (both TYPE_STRING, the text lives in the global pool),
+    ("ref", resource id), ("int", n), or "complex" (a bag entry)."""
+    global_strings, key_strings, chunks = [], [], b""
+
+    def gidx(s):
+        if s not in global_strings:
+            global_strings.append(s)
+        return global_strings.index(s)
+
+    def kidx(s):
+        if s not in key_strings:
+            key_strings.append(s)
+        return key_strings.index(s)
+
+    def ckey(config):
+        return tuple(sorted((config or {}).items()))
+
+    for type_id, (_name, entries) in enumerate(types, 1):
+        configs = []
+        for _entry, variants in entries:
+            for config, _value in variants:
+                if ckey(config) not in configs:
+                    configs.append(ckey(config))
+        chunks += struct.pack("<HHIBBHI", 0x202, 16, 16 + 4 * len(entries), type_id, 0, 0, len(entries))
+        chunks += b"\0" * (4 * len(entries))  # RES_TABLE_TYPE_SPEC_TYPE: no change flags
+        for key in configs:
+            cfg = dict(key)
+            config = struct.pack("<IHH2s2sBBH", 64, 0, 0, cfg.get("language", "").encode().ljust(2, b"\0"),
+                                 cfg.get("country", "").encode().ljust(2, b"\0"), 0, 0, cfg.get("density", 0))
+            body, offsets = b"", []
+            for entry, variants in entries:
+                row = None
+                for variant_config, value in variants:
+                    if ckey(variant_config) != key:
+                        continue
+                    if value == "complex":
+                        row = struct.pack("<HHIII", 16, 1, kidx(entry), 0, 0)  # FLAG_COMPLEX, parent, no items
+                        continue
+                    kind, content = value
+                    dtype, data = {"string": (0x03, lambda: gidx(content)), "file": (0x03, lambda: gidx(content)),
+                                   "ref": (0x01, lambda: content), "int": (0x10, lambda: content)}[kind]
+                    row = struct.pack("<HHI", 8, 0, kidx(entry)) + struct.pack("<HBBI", 8, 0, dtype, data())
+                if row is None:
+                    offsets.append(rp.NO_INDEX)
+                else:
+                    offsets.append(len(body))
+                    body += row
+            header = struct.pack("<HHIBBHII", 0x201, 84, 84 + 4 * len(entries) + len(body), type_id, 0, 0,
+                                 len(entries), 84 + 4 * len(entries))
+            chunks += header + config.ljust(64, b"\0")
+            chunks += b"".join(struct.pack("<I", o) for o in offsets) + body
+    type_pool = _pool([name for name, _ in types], utf8)
+    key_pool = _pool(key_strings, utf8)
+    package = struct.pack("<HHII", 0x200, 288, 288 + len(type_pool) + len(key_pool) + len(chunks), package_id)
+    package += "com.example.app".encode("utf-16-le").ljust(256, b"\0")
+    package += struct.pack("<IIIII", 288, len(types), 288 + len(type_pool), len(key_strings), 0)
+    package += type_pool + key_pool + chunks
+    pool = _pool(global_strings, utf8)
+    return struct.pack("<HHII", 0x002, 12, 12 + len(pool) + len(package), 1) + pool + package
 
 
 def manifest_tree():
@@ -453,6 +544,94 @@ class ApkTests(unittest.TestCase):
         self.assertIn("lowest value that works", rp.render_report(rp.analyze(
             make_zip({"AndroidManifest.xml": build_axml(manifest_tree()), "classes.dex": build_dex([]),
                       "res/drawable-v24/rose.png": b"x"}), None)))
+
+
+KA = {"language": "ka"}
+XXXHDPI_PNG, MDPI_PNG = "res/mipmap-xxxhdpi/ic_launcher.png", "res/mipmap-mdpi/ic_launcher.png"
+
+
+def sample_arsc(utf8=False):
+    """string/ is type 1 (0x7f01eeee), mipmap/ is type 2 (0x7f02eeee)."""
+    return build_arsc([
+        ("string", [
+            ("app_name", [(KA, ("string", "გამარჯობა")), (None, ("string", "Hello")),
+                          ({"language": "de"}, ("string", "Hallo"))]),  # 0x7f010000
+            ("only_translated", [(KA, ("string", "ka only")), ({"language": "de"}, ("string", "de only"))]),  # 1
+            ("alias", [(None, ("ref", 0x7F010000))]),  # 2
+            ("number", [(None, ("int", 5))]),  # 3
+            ("styled", [(None, "complex")]),  # 4
+            ("loop_a", [(None, ("ref", 0x7F010006))]),  # 5
+            ("loop_b", [(None, ("ref", 0x7F010005))]),  # 6
+        ]),
+        ("mipmap", [
+            ("ic_launcher", [({"density": 160}, ("file", MDPI_PNG)), ({"density": 640}, ("file", XXXHDPI_PNG)),
+                             ({"density": 0xFFFE}, ("file", "res/mipmap-anydpi-v26/ic_launcher.xml")),
+                             ({"density": 280}, ("file", "res/mipmap-280dpi/ic_launcher.png"))]),  # 0x7f020000
+            ("ic_plain", [(None, ("file", "res/mipmap/ic_plain.png"))]),  # 1
+            ("ic_alias", [(None, ("ref", 0x7F020000))]),  # 2
+        ]),
+    ], utf8=utf8)
+
+
+class ArscTests(unittest.TestCase):
+    def test_string_prefers_the_configuration_without_language(self):
+        for utf8 in (False, True):
+            arsc = sample_arsc(utf8)
+            self.assertEqual(rp.resolve_string(arsc, 0x7F010000), "Hello", utf8)  # the ka config comes first in the table
+            self.assertEqual(rp.resolve_string(arsc, 0x7F010002), "Hello", utf8)  # an alias is followed
+
+    def test_string_without_a_default_takes_the_first_configuration(self):
+        self.assertEqual(rp.resolve_string(sample_arsc(), 0x7F010001), "ka only")
+
+    def test_non_ascii_string(self):
+        arsc = build_arsc([("string", [("x", [(KA, ("string", "გამარჯობა"))])])])
+        self.assertEqual(rp.resolve_string(arsc, 0x7F010000), "გამარჯობა")
+
+    def test_file_resource_lists_every_configuration_with_its_density(self):
+        expected = [{"path": MDPI_PNG, "density": "mdpi", "dpi": 160},
+                    {"path": XXXHDPI_PNG, "density": "xxxhdpi", "dpi": 640},
+                    {"path": "res/mipmap-anydpi-v26/ic_launcher.xml", "density": "anydpi", "dpi": 0xFFFE},
+                    {"path": "res/mipmap-280dpi/ic_launcher.png", "density": "280dpi", "dpi": 280}]
+        arsc = sample_arsc()
+        self.assertEqual(rp.resolve_files(arsc, 0x7F020000), expected)
+        self.assertEqual(rp.resolve_files(arsc, 0x7F020002), expected)  # through an alias
+        self.assertEqual(rp.resolve_files(arsc, 0x7F020001),
+                         [{"path": "res/mipmap/ic_plain.png", "density": None, "dpi": 0}])
+        self.assertEqual(rp.resolve_string(arsc, 0x7F020001), "res/mipmap/ic_plain.png")  # the file name is a string
+
+    def test_unknown_and_complex_entries_give_none_or_empty(self):
+        arsc = sample_arsc()
+        for res_id in (0x7F010003,  # an integer, not a string
+                       0x7F010004,  # complex
+                       0x7F010005,  # a reference loop
+                       0x7F0100FF,  # no such entry
+                       0x7F030000,  # no such type
+                       0x7F000000,  # type 0
+                       0x01010000,  # another package
+                       0, -1, "x", None):
+            self.assertIsNone(rp.resolve_string(arsc, res_id), res_id)
+        for res_id in (0x7F010003, 0x7F010004, 0x7F010005, 0x7F0200FF, 0x7F030000, 0x01020000, 0, -1, "x", None):
+            self.assertEqual(rp.resolve_files(arsc, res_id), [], res_id)
+
+    def test_malformed_tables_never_raise(self):
+        arsc = sample_arsc()
+        for bad in (b"", b"junk", None, b"\x02\x00\x0c\x00" + b"\xff" * 8, arsc[:12], arsc[:9]):
+            self.assertIsNone(rp.resolve_string(bad, 0x7F010000))
+            self.assertEqual(rp.resolve_files(bad, 0x7F020000), [])
+        for n in range(0, len(arsc), 53):  # truncated anywhere
+            rp.resolve_string(arsc[:n], 0x7F010000)
+            rp.resolve_files(arsc[:n], 0x7F020000)
+
+    def test_corrupted_bytes_never_raise(self):
+        import random
+        rng = random.Random(1234)
+        arsc = sample_arsc()
+        for _ in range(150):
+            data = bytearray(arsc)
+            for _ in range(4):
+                data[rng.randrange(len(data))] = rng.randrange(256)
+            rp.resolve_string(bytes(data), 0x7F010000)
+            rp.resolve_files(bytes(data), 0x7F020000)
 
 
 if __name__ == "__main__":

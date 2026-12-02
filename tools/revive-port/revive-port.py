@@ -370,6 +370,134 @@ def manifest_info(root):
             "launcher": launchers[0] if launchers else None, "launchers": launchers, "permissions": permissions}
 
 
+# ---------------------------------------------------------------- resources.arsc (strings and files by resource id)
+
+ARSC_MAX_REFS = 8  # how many @references are followed before giving up (a loop must not hang)
+DENSITIES = {120: "ldpi", 160: "mdpi", 213: "tvdpi", 240: "hdpi", 320: "xhdpi", 480: "xxhdpi", 640: "xxxhdpi",
+             0xFFFE: "anydpi", 0xFFFF: "nodpi"}
+
+
+def _arsc_chunks(data, start, end):
+    """(type, header size, position, size) of each chunk in data[start:end]; stops at the first malformed one."""
+    pos, end = start, min(end, len(data))
+    while pos + 8 <= end:
+        ctype, hsize, size = struct.unpack_from("<HHI", data, pos)
+        if size < 8 or hsize < 8 or hsize > size or pos + size > end:
+            return
+        yield ctype, hsize, pos, size
+        pos += size
+
+
+def _arsc_config(data, pos, room):
+    """(language, country, density) of the ResTable_config at pos (`room` bytes are left in the chunk header);
+    ("", "", 0) when the config is too short to say."""
+    if room < 16:
+        return "", "", 0
+    size = struct.unpack_from("<I", data, pos)[0]
+    if size < 16:
+        return "", "", 0
+    language = data[pos + 8:pos + 10].rstrip(b"\0").decode("latin-1")
+    country = data[pos + 10:pos + 12].rstrip(b"\0").decode("latin-1")
+    return language, country, struct.unpack_from("<H", data, pos + 14)[0]
+
+
+def _arsc_table(data):
+    """(global strings, {package id: (header size, position, size)}) of a resources.arsc."""
+    if len(data) < 12 or struct.unpack_from("<H", data, 0)[0] != 0x0002:  # RES_TABLE_TYPE
+        raise ValueError("not a resource table")
+    hsize, size = struct.unpack_from("<HI", data, 2)
+    strings, packages = None, {}
+    for ctype, hs, pos, sz in _arsc_chunks(data, hsize, min(size, len(data))):
+        if ctype == 0x0001 and strings is None:  # RES_STRING_POOL_TYPE: the global pool comes first
+            strings = parse_string_pool(data, pos)
+        elif ctype == 0x0200:  # RES_TABLE_PACKAGE_TYPE
+            packages.setdefault(struct.unpack_from("<I", data, pos + 8)[0], (hs, pos, sz))
+    return strings or [], packages
+
+
+def _arsc_entries(data, table, res_id):
+    """[(config, data type, value)] for res_id, one per configuration that defines it as a simple value.
+    Complex (bag) and compact entries are left out. res_id is 0xPPTTEEEE: package, type, entry."""
+    package, type_id, entry = res_id >> 24, (res_id >> 16) & 0xFF, res_id & 0xFFFF
+    if package not in table[1] or type_id == 0:
+        return []
+    hsize, ppos, psize = table[1][package]
+    found = []
+    for ctype, chs, pos, size in _arsc_chunks(data, ppos + hsize, ppos + psize):
+        if ctype != 0x0201:  # RES_TABLE_TYPE_TYPE: the entries of one type in one configuration
+            continue
+        tid, flags, _res, count, entries_start = struct.unpack_from("<BBHII", data, pos + 8)
+        if tid != type_id:
+            continue
+        count = min(count, (size - chs) // 4)  # the offset table must fit in the chunk
+        table_pos = pos + chs
+        if flags & 0x01:  # sparse: (u16 entry index, u16 offset / 4) pairs
+            offsets = [4 * o for i, o in (struct.unpack_from("<HH", data, table_pos + 4 * n) for n in range(count))
+                       if i == entry]
+            offset = offsets[0] if offsets else None
+        elif entry >= count:
+            offset = None
+        elif flags & 0x02:  # 16-bit offsets / 4
+            offset = struct.unpack_from("<H", data, table_pos + 2 * entry)[0]
+            offset = None if offset == 0xFFFF else 4 * offset
+        else:
+            offset = struct.unpack_from("<I", data, table_pos + 4 * entry)[0]
+            offset = None if offset == NO_INDEX else offset
+        start = pos + entries_start + offset if offset is not None else None
+        if start is None or start + 16 > pos + size:
+            continue
+        _esize, eflags = struct.unpack_from("<HH", data, start)
+        if eflags & 0x0001 or eflags & 0x0008:  # FLAG_COMPLEX (a bag: style, array, plurals) / FLAG_COMPACT
+            continue
+        _vsize, _res0, dtype, value = struct.unpack_from("<HBBI", data, start + 8)
+        found.append((_arsc_config(data, pos + 20, chs - 20), dtype, value))
+    return found
+
+
+def _arsc_string(data, table, res_id, depth):
+    # the configuration without a language and region first (stable: the first one among equals)
+    for config, dtype, value in sorted(_arsc_entries(data, table, res_id), key=lambda e: bool(e[0][0] or e[0][1])):
+        if dtype == 0x03 and value < len(table[0]):  # TYPE_STRING
+            return table[0][value]
+        if dtype == 0x01 and depth > 0:  # TYPE_REFERENCE: an alias of another resource
+            found = _arsc_string(data, table, value, depth - 1)
+            if found is not None:
+                return found
+    return None
+
+
+def _arsc_files(data, table, res_id, depth):
+    files = []
+    for (_language, _country, dpi), dtype, value in _arsc_entries(data, table, res_id):
+        if dtype == 0x03 and value < len(table[0]):
+            files.append({"path": table[0][value], "dpi": dpi,
+                          "density": DENSITIES.get(dpi) or ("%ddpi" % dpi if dpi else None)})
+        elif dtype == 0x01 and depth > 0:
+            files += _arsc_files(data, table, value, depth - 1)
+    return files
+
+
+def resolve_string(arsc_bytes, res_id):
+    """The string value of resource res_id (0x7f0a0001) in a resources.arsc, for the default configuration (no
+    language or region; else the first one). A reference to another resource is followed. None when the id is
+    unknown, the entry is complex or not a string, or the table is malformed: this never raises."""
+    try:
+        return _arsc_string(arsc_bytes, _arsc_table(arsc_bytes), res_id, ARSC_MAX_REFS)
+    except Exception:  # untrusted bytes: whatever goes wrong inside the parser means "not found"
+        return None
+
+
+def resolve_files(arsc_bytes, res_id):
+    """The file resources (drawable, mipmap, layout, ...) behind res_id: [{"path": "res/mipmap-hdpi/ic.png",
+    "density": "hdpi" or None, "dpi": 240}], one per configuration, in table order. density is ldpi, mdpi, tvdpi,
+    hdpi, xhdpi, xxhdpi, xxxhdpi, anydpi, nodpi, "<N>dpi" for another value, None when the configuration has none.
+    [] when the id is unknown or the table is malformed: this never raises."""
+    try:
+        return _arsc_files(arsc_bytes, _arsc_table(arsc_bytes), res_id, ARSC_MAX_REFS)
+    except Exception:  # untrusted bytes: whatever goes wrong inside the parser means "not found"
+        return []
+
+
 # ---------------------------------------------------------------- resources, native code, verdict
 
 def sdk_resources(names, min_sdk):

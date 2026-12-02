@@ -77,8 +77,11 @@ revive-android remove org.example.app                    # remove the app, its l
   (ATL names its data directory after the APK file name, and it aborts on a very short APK path, so the file
   keeps this name and path), stores the grants there, and adds a launcher entry
   (`~/.local/share/applications/revive-android-<package>.desktop`, `Exec=revive-android run <package>`) named
-  after the app's label, or its package name when the label is a resource reference. It prints the groups the
-  app requests and the ones that were granted. Installing again replaces the grants with the ones you pass.
+  after the app's label, read from the APK's `resources.arsc` when the manifest only references it (the package
+  name if it cannot be resolved). The launcher entry uses the app's own name and icon when the APK has a PNG icon
+  (the highest density; adaptive-icon XML and WEBP are skipped; it is saved as `<package>/icon.png`, next to the
+  APK). It prints the groups the app requests and the ones that were granted. Installing again replaces the
+  grants with the ones you pass.
 - `run` starts a filtered `xdg-dbus-proxy`, runs the app in bubblewrap, and stops the proxy when the app exits.
   Run it from the same session that has `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and a session bus; the launcher
   entry does.
