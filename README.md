@@ -35,7 +35,7 @@ trust ([docs/MARKET.md](docs/MARKET.md)).
   <img src="docs/screenshots/2026-12-02-home-android-apps.png" width="180" alt="revive home screen with Android apps (Zapstore, RecyclerView Sample) and the Market app next to Debian apps">
   <img src="docs/screenshots/2026-12-02-market-search.png" width="180" alt="the revive Market app searching Nostr relays for apps">
   <img src="docs/screenshots/2026-12-02-market-app.png" width="180" alt="an app page in the Market: version, size, web-of-trust score and Install">
-  <img src="docs/screenshots/2026-12-01-android-atl-gravity-defied.png" width="180" alt="Gravity Defied, an Android game, running natively through the Android Translation Layer">
+  <img src="docs/screenshots/2026-12-02-android-flower-finder.png" width="180" alt="an Android app (Kotlin RecyclerView sample) running natively in the revive-android sandbox">
 </p>
 <p align="center">
   <img src="docs/screenshots/2026-11-29-quick-settings.png" width="180" alt="revive quick settings: Wi-Fi, brightness, theme, language, restart and power off">
