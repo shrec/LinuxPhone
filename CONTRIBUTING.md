@@ -13,6 +13,9 @@ A phone is one folder: `devices/<vendor>-<codename>/`. Nothing outside it should
    - `DTB`: the device tree path under `arch/arm64/boot/dts/`, without `.dtb`.
    - `CMDLINE`: the kernel command line.
    - `BOOTIMG_ARGS`: `mkbootimg` page size and offsets. postmarketOS's `deviceinfo` for the phone lists them as `deviceinfo_flash_*`.
+   - `FASTBOOT_PRODUCTS`: space-separated values the phone prints for `fastboot getvar product`
+     (check with the phone in fastboot mode). `flash.sh` only writes to or boots a fastboot device whose
+     product is listed here, and refuses to run without this key.
    - Optional: `PACKAGES` (extra Debian packages, comma-separated), `SERVICES` (systemd units to
      enable), `FIRMWARE_URL` + `FIRMWARE_SHA512` (a tarball whose `usr/lib/firmware/` goes into the image).
    - Optional: `SCALE` (output scale for revive-shell, an integer such as `3`) and `FIRMWARE_FROM_DEB` (single files to take out of large firmware `.deb`s, as `pkg:file,file`).

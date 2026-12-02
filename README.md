@@ -277,6 +277,11 @@ The script reboots the phone into fastboot over SSH (`phone@172.16.42.1`, sudo a
 password), flashes boot and userdata, then boots the new kernel with `fastboot boot`. Use `--host user@ip`
 for another address.
 
+`flash.sh` only writes to a device whose `fastboot getvar product` is listed in the device profile's
+`FASTBOOT_PRODUCTS`, and addresses it with `fastboot -s SERIAL`. Other fastboot devices on the PC are left
+alone. If several connected devices match, it stops and asks for `--serial`.
+
+- `--serial SERIAL` picks the fastboot device explicitly (it must still match `FASTBOOT_PRODUCTS`).
 - `--boot-only` test-boots `boot.img` and writes nothing.
 - `--no-userdata` keeps the phone's data and only updates the kernel.
 
