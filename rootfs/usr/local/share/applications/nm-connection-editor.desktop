@@ -1,0 +1,5 @@
+[Desktop Entry]
+# Shadows /usr/share/applications/nm-connection-editor.desktop: Wi-Fi is iwd here, so this editor does nothing useful.
+Type=Application
+Name=Advanced Network Configuration
+NoDisplay=true

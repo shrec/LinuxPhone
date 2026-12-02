@@ -1,0 +1,5 @@
+[Desktop Entry]
+# Shadows /usr/share/applications/im-config.desktop: a desktop-only input method chooser.
+Type=Application
+Name=Input Method
+NoDisplay=true

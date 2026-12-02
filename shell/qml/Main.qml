@@ -18,7 +18,9 @@ QtObject {
     // Going home: the app behind the launcher may keep keyboard focus (the home layer windows never
     // take it), so its on-screen keyboard would stay up over the launcher. Hide it; it comes back on
     // the next text-input focus.
-    onHomeChanged: if (home) { Osk.hide(); dashboardOpen = false }
+    // Leaving home hides the launcher and its starting splash, so a launch still pending (a window of
+    // another app came first, or the app's app_id matches no desktop entry) is over too.
+    onHomeChanged: if (home) { Osk.hide(); dashboardOpen = false } else { AppModel.clearLaunch() }
     // Locked = the lock screen (LockScreen.qml) covers everything below the status bar. The phone boots
     // locked and locks whenever the screen turns off; a swipe up unlocks, or asks for the PIN when one is set.
     property bool locked: true
@@ -107,9 +109,16 @@ QtObject {
 
         Launcher {
             anchors.fill: parent
+            // Grid tiles and dock slots both arrive here (Launcher.requestLaunch). A running app's window
+            // is raised at once. Otherwise the app is started and the launcher STAYS up: it shows the
+            // starting splash until the app's window appears (onRowsInserted below), the home gesture
+            // or 15 s. AppModel.launch refuses a repeat or a second concurrent launch.
             onLaunch: (appId) => {
-                root.home = false
-                if (!ToplevelModel.activate(appId)) AppModel.launch(appId)
+                if (ToplevelModel.activate(appId)) {
+                    root.home = false
+                } else {
+                    AppModel.launch(appId)
+                }
             }
             onSystemRequested: root.dashboardOpen = true
             onActivateWindow: (row) => {
@@ -159,7 +168,8 @@ QtObject {
             property real lastDy: 0
             onActiveTranslationChanged: lastDy = activeTranslation.y
             // The home gesture also closes the system dashboard, wherever it was opened from.
-            onActiveChanged: if (!active && lastDy < -60) { root.dashboardOpen = false; root.home = true }
+            // It also ends a pending launch (the starting splash), so a swipe home always frees the launcher.
+            onActiveChanged: if (!active && lastDy < -60) { AppModel.clearLaunch(); root.dashboardOpen = false; root.home = true }
         }
     }
 
@@ -191,10 +201,22 @@ QtObject {
     // A new window appeared (incoming call, app started over SSH): leave home so it isn't hidden. Without
     // a PIN it also unlocks, so a call can be answered. With a PIN it must not: any app or notification
     // action could otherwise skip the PIN. The window then opens behind the lock screen (an overlay).
+    // The starting splash ends when a window of the launching app appears: it is matched against the
+    // desktop entry (AppModel.matches: desktop id or StartupWMClass), not just "some window".
     property Connections toplevels: Connections {
         target: ToplevelModel
         function onRowsRemoved() { if (ToplevelModel.rowCount() === 0) root.home = true }
-        function onRowsInserted() {
+        function onRowsInserted(parent, first, last) {
+            if (AppModel.launchingAppId !== "") {
+                for (let r = first; r <= last; ++r) {
+                    // 257 = ToplevelModel::AppIdRole (Qt::UserRole + 1): the window's Wayland app_id
+                    const windowAppId = ToplevelModel.data(ToplevelModel.index(r, 0), 257)
+                    if (AppModel.matches(AppModel.launchingAppId, windowAppId)) {
+                        AppModel.clearLaunch()
+                        break
+                    }
+                }
+            }
             root.dashboardOpen = false
             root.home = false
             if (!LockPin.hasPin)

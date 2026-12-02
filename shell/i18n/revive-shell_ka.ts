@@ -38,6 +38,14 @@
         <source>close</source>
         <translation>დახურვა</translation>
     </message>
+    <message>
+        <source>Page %1</source>
+        <translation>გვერდი %1</translation>
+    </message>
+    <message>
+        <source>%1 did not open</source>
+        <translation>%1 ვერ გაიხსნა</translation>
+    </message>
 </context>
 <context>
     <name>Dashboard</name>

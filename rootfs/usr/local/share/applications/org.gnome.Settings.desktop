@@ -1,0 +1,5 @@
+[Desktop Entry]
+# Shadows /usr/share/applications/org.gnome.Settings.desktop: GNOME Settings is a desktop panel; revive has its own in the shade.
+Type=Application
+Name=Settings
+NoDisplay=true

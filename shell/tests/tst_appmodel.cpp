@@ -82,6 +82,136 @@ private slots:
                                       : QString(),
                                   QStringLiteral("After"), 5000);
     }
+
+    // --- launch guard: an injected clock and starter, so nothing is started and nothing sleeps ---
+
+    void sameAppWithinFiveSecondsIsRefused()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("REVIVE_APP_DIRS", tmp.path().toUtf8());
+        QVERIFY(writeApp(tmp.filePath(QStringLiteral("a.desktop")), QStringLiteral("A")));
+        AppModel model;
+        qint64 now = 1000;
+        int starts = 0;
+        model.setClock([&now] { return now; });
+        model.setStarter([&starts](const AppEntry &) { ++starts; return true; });
+
+        QVERIFY(model.launch(QStringLiteral("a")));
+        QCOMPARE(model.launchingAppId(), QStringLiteral("a"));
+        model.clearLaunch();  // the window appeared at once: only the 5 s rule is left
+        QCOMPARE(model.launchingAppId(), QString());
+
+        now = 1000 + AppModel::RepeatLaunchMs - 1;
+        QVERIFY(!model.launch(QStringLiteral("a")));
+        QCOMPARE(starts, 1);
+        QCOMPARE(model.launchingAppId(), QString());  // a refused launch is not pending
+
+        now = 1000 + AppModel::RepeatLaunchMs;
+        QVERIFY(model.launch(QStringLiteral("a")));
+        QCOMPARE(starts, 2);
+    }
+
+    void otherAppIsRefusedWhileOneIsPending()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("REVIVE_APP_DIRS", tmp.path().toUtf8());
+        QVERIFY(writeApp(tmp.filePath(QStringLiteral("a.desktop")), QStringLiteral("A")));
+        QVERIFY(writeApp(tmp.filePath(QStringLiteral("b.desktop")), QStringLiteral("B")));
+        AppModel model;
+        qint64 now = 1000;
+        int starts = 0;
+        model.setClock([&now] { return now; });
+        model.setStarter([&starts](const AppEntry &) { ++starts; return true; });
+
+        QSignalSpy spy(&model, &AppModel::launchingAppIdChanged);
+        QVERIFY(model.launch(QStringLiteral("a")));
+        QCOMPARE(spy.count(), 1);
+        now += 100;
+        QVERIFY(!model.launch(QStringLiteral("b")));
+        QVERIFY(!model.launch(QStringLiteral("a")));
+        QCOMPARE(starts, 1);
+        QCOMPARE(model.launchingAppId(), QStringLiteral("a"));
+
+        model.clearLaunch();
+        QCOMPARE(spy.count(), 2);
+        QVERIFY(model.launch(QStringLiteral("b")));  // allowed once the first one is cleared
+        QCOMPARE(starts, 2);
+        QCOMPARE(model.launchingAppId(), QStringLiteral("b"));
+    }
+
+    void pendingLaunchExpiresByItself()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("REVIVE_APP_DIRS", tmp.path().toUtf8());
+        QVERIFY(writeApp(tmp.filePath(QStringLiteral("a.desktop")), QStringLiteral("A")));
+        QVERIFY(writeApp(tmp.filePath(QStringLiteral("b.desktop")), QStringLiteral("B")));
+        AppModel model;
+        qint64 now = 1000;
+        model.setClock([&now] { return now; });
+        model.setStarter([](const AppEntry &) { return true; });
+
+        QVERIFY(model.launch(QStringLiteral("a")));
+        now = 1000 + AppModel::PendingLaunchMs - 1;
+        QVERIFY(!model.launch(QStringLiteral("b")));
+        now = 1000 + AppModel::PendingLaunchMs;
+        QVERIFY(model.launch(QStringLiteral("b")));
+        QCOMPARE(model.launchingAppId(), QStringLiteral("b"));
+    }
+
+    void unknownAppAndFailedStartAreNotPending()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("REVIVE_APP_DIRS", tmp.path().toUtf8());
+        QVERIFY(writeApp(tmp.filePath(QStringLiteral("a.desktop")), QStringLiteral("A")));
+        AppModel model;
+        qint64 now = 1000;
+        bool startOk = false;
+        model.setClock([&now] { return now; });
+        model.setStarter([&startOk](const AppEntry &) { return startOk; });
+
+        QVERIFY(!model.launch(QStringLiteral("nope")));
+        QVERIFY(!model.launch(QStringLiteral("a")));  // the process did not start
+        QCOMPARE(model.launchingAppId(), QString());
+        startOk = true;
+        QVERIFY(model.launch(QStringLiteral("a")));  // so a retry is not held back by the 5 s rule
+    }
+
+    // --- hidden entries: earlier XDG data dirs shadow later ones, NoDisplay hides ---
+
+    void noDisplayOverrideInAnEarlierDirHidesTheSystemEntry()
+    {
+        QTemporaryDir local, system;
+        QVERIFY(local.isValid() && system.isValid());
+        QVERIFY(writeApp(system.filePath(QStringLiteral("org.gnome.Settings.desktop")), QStringLiteral("Settings")));
+        QVERIFY(writeApp(system.filePath(QStringLiteral("keep.desktop")), QStringLiteral("Keep")));
+        QFile f(local.filePath(QStringLiteral("org.gnome.Settings.desktop")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[Desktop Entry]\nType=Application\nName=Settings\nNoDisplay=true\n");
+        f.close();
+
+        qputenv("REVIVE_APP_DIRS", (local.path() + QDir::listSeparator() + system.path()).toUtf8());
+        AppModel model;
+        QVERIFY(!hasApp(model, QStringLiteral("org.gnome.Settings")));
+        QVERIFY(hasApp(model, QStringLiteral("keep")));
+        QVERIFY(!model.launch(QStringLiteral("org.gnome.Settings")));  // hidden also means not launchable
+    }
+
+    void earlierDirShadowsTheSameDesktopId()
+    {
+        QTemporaryDir local, system;
+        QVERIFY(local.isValid() && system.isValid());
+        QVERIFY(writeApp(local.filePath(QStringLiteral("same.desktop")), QStringLiteral("Local")));
+        QVERIFY(writeApp(system.filePath(QStringLiteral("same.desktop")), QStringLiteral("System")));
+
+        qputenv("REVIVE_APP_DIRS", (local.path() + QDir::listSeparator() + system.path()).toUtf8());
+        AppModel model;
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.data(model.index(0), AppModel::NameRole).toString(), QStringLiteral("Local"));
+    }
 };
 
 QTEST_MAIN(TstAppModel)

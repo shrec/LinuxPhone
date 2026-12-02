@@ -1,0 +1,5 @@
+[Desktop Entry]
+# Shadows /usr/share/applications/org.freedesktop.MalcontentControl.desktop: not useful on a phone launcher.
+Type=Application
+Name=Parental Controls
+NoDisplay=true

@@ -4,13 +4,16 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTimer>
+#include <iterator>
 
 AppModel::AppModel(QObject *parent)
     : QAbstractListModel(parent), m_watcher(new QFileSystemWatcher(this)), m_coalesce(new QTimer(this))
 {
+    m_uptime.start();
     // Bursts (apt writes many files) coalesce into one reload.
     m_coalesce->setSingleShot(true);
     m_coalesce->setInterval(300);
@@ -89,9 +92,13 @@ void AppModel::reload()
     // Watch first, then scan: a change made while scanning fires the watch again, so it is never lost.
     rearmWatches();
     const QStringList dirs = scanDirs();
+    const int before = count();
     beginResetModel();
+    // Earlier directories shadow later ones with the same desktop id, and NoDisplay/Hidden entries are
+    // dropped (see DesktopEntry::scan), so rootfs/usr/local/share/applications can hide a system entry.
     m_apps = DesktopEntry::scan(dirs, LanguageModel::activeLanguage());  // Name[xx] follows the UI language
     endResetModel();
+    if (count() != before) emit countChanged();
 }
 
 const AppEntry *AppModel::find(const QString &appId) const
@@ -108,10 +115,67 @@ QString AppModel::resolve(const QStringList &desktopIds) const
     return QString();
 }
 
+QVariantMap AppModel::get(int row) const
+{
+    if (row < 0 || row >= m_apps.size()) return {};
+    const AppEntry &e = m_apps.at(row);
+    return {{QStringLiteral("name"), e.name}, {QStringLiteral("icon"), e.icon}, {QStringLiteral("appId"), e.id}};
+}
+
+QVariantMap AppModel::entryFor(const QString &appId) const
+{
+    const AppEntry *e = find(appId);
+    if (!e) return {};
+    return {{QStringLiteral("name"), e->name}, {QStringLiteral("icon"), e->icon}, {QStringLiteral("appId"), e->id}};
+}
+
+QString AppModel::iconFor(const QString &waylandAppId) const
+{
+    for (const AppEntry &e : m_apps)
+        if (DesktopEntry::matchesAppId(e, waylandAppId)) return e.icon;
+    return QString();
+}
+
+qint64 AppModel::nowMs() const
+{
+    return m_clock ? m_clock() : m_uptime.elapsed();
+}
+
+void AppModel::setLaunching(const QString &appId, qint64 now)
+{
+    m_launchingSince = now;
+    if (m_launching == appId) return;
+    m_launching = appId;
+    emit launchingAppIdChanged();
+}
+
+void AppModel::clearLaunch()
+{
+    setLaunching(QString(), 0);
+}
+
 bool AppModel::launch(const QString &appId)
 {
     const AppEntry *e = find(appId);
     if (!e) return false;
+    const qint64 now = nowMs();
+    // A pending launch whose window never came must not block the launcher for good, even if the QML side
+    // forgot to clear it.
+    if (!m_launching.isEmpty() && now - m_launchingSince >= PendingLaunchMs) clearLaunch();
+    if (!m_launching.isEmpty()) return false;  // another launch is still starting
+    const auto last = m_lastLaunch.constFind(appId);
+    if (last != m_lastLaunch.constEnd() && now - last.value() < RepeatLaunchMs) return false;  // same app again
+    if (!(m_starter ? m_starter(*e) : startProcess(*e))) return false;  // not started: nothing pending
+    // Forget stale entries so the table stays as small as the apps launched in the last few seconds.
+    for (auto it = m_lastLaunch.begin(); it != m_lastLaunch.end();)
+        it = (now - it.value() >= RepeatLaunchMs) ? m_lastLaunch.erase(it) : std::next(it);
+    m_lastLaunch.insert(appId, now);
+    setLaunching(appId, now);
+    return true;
+}
+
+bool AppModel::startProcess(const AppEntry &e)
+{
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     // WAYLAND_DISPLAY is inherited from the shell's environment (phoc sets it).
     env.insert("QT_QPA_PLATFORM", "wayland");
@@ -126,7 +190,7 @@ bool AppModel::launch(const QString &appId)
     // ("unexpected capabilities"), which kills every glycin image loader: Firefox and GTK apps abort
     // on their first SVG icon. setpriv drops the ambient/inheritable set before systemd-run.
     QStringList args{"--inh-caps=-all", "--ambient-caps=-all", "systemd-run"};
-    args += DesktopEntry::systemdRunArgs(*e, QString::number(QRandomGenerator::global()->generate(), 16));
+    args += DesktopEntry::systemdRunArgs(e, QString::number(QRandomGenerator::global()->generate(), 16));
     QProcess p;
     p.setProgram("setpriv");
     p.setArguments(args);

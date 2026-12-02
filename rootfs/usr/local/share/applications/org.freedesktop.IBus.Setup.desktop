@@ -1,0 +1,5 @@
+[Desktop Entry]
+# Shadows /usr/share/applications/org.freedesktop.IBus.Setup.desktop: a desktop-only input method panel.
+Type=Application
+Name=IBus Preferences
+NoDisplay=true
