@@ -89,7 +89,9 @@ for a in $APPS; do
     files) APP_PKGS+=,portfolio-filemanager ;;
     # revive-camera (camera/, built below): PipeWire's camera through GStreamer into qml6glsink; jpegenc is in -good,
     # glupload in -gl. xdg-utils for the thumbnail (xdg-open -> Image Viewer). pipewire-libcamera is the camera node.
-    camera) APP_PKGS+=,gstreamer1.0-qt6,gstreamer1.0-pipewire,gstreamer1.0-plugins-base,gstreamer1.0-plugins-good,gstreamer1.0-gl,xdg-utils,pipewire-libcamera,gstreamer1.0-libcamera; BUILD_CAMERA=1 ;;
+    # libcamera-ipa holds the software ISP's IPA module: without it libcamera says "Creating IPA for software ISP
+    # failed", the cameras offer only raw Bayer and no app gets a picture (it came in with Snapshot before).
+    camera) APP_PKGS+=,gstreamer1.0-qt6,gstreamer1.0-pipewire,gstreamer1.0-plugins-base,gstreamer1.0-plugins-good,gstreamer1.0-gl,xdg-utils,pipewire-libcamera,gstreamer1.0-libcamera,libcamera-ipa; BUILD_CAMERA=1 ;;
     android)
       # Android Translation Layer, built on the host by tools/atl (see the host block above).
       [ -f "$SRC/out/atl/atl-stage.tar.gz" ] && [ -s "$SRC/out/atl/runtime-packages.txt" ] \
