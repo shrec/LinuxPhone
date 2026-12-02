@@ -49,24 +49,50 @@ More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
 
 ## What works
 
-The full checklist (what works, what is partly there, what is missing, and what comes next) is in
+✅ works · 🟡 partly · ⬜ not yet. Measured on the Xiaomi Mi A2. Details, and the order we work in next:
 [docs/STATUS.md](docs/STATUS.md).
 
-| Area | State on the Xiaomi Mi A2 |
-|---|---|
-| Boot | mainline Linux 7.2 ([sdm660-mainline](https://github.com/sdm660-mainline/linux)), Debian forky arm64, systemd |
-| Display and touch | panel, touchscreen, GPU (Adreno 512, Mesa freedreno), brightness |
-| Shell | phoc (wlroots) + revive-shell (Qt 6 / QML): home screen, launcher, dock, status bar with CPU/RAM/battery, pull-down quick settings, notifications, swipe-up home gesture, auto-rotation |
-| Input | on-screen keyboard (phosh-osk-stevia), power key screen on/off, volume keys |
-| Network | Wi-Fi (iwd) with scan and connect in the shade, USB network + SSH to a PC |
-| Audio | speaker (TAS2557, clean at full volume since patch 0007), earpiece/headphone paths, microphones, PipeWire (16-bit PCM: the ADSP mishandles 24-bit) |
-| Apps | any Debian app; Firefox (mobile layout), GNOME Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, Camera (Snapshot), foot preinstalled |
-| Android apps | optional (`APPS=... android`): APKs run natively through the [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer), no container and no Google services. `revive-android` installs each app into a bubblewrap sandbox that only gets the permissions you grant (network, camera, audio, files), and the app shows up in the launcher with its own name and icon. Simple apps and games run; many bigger ones do not yet ([docs/ANDROID-APPS.md](docs/ANDROID-APPS.md)) |
-| App Market | decentralized, no server and no accounts: apps are signed Nostr events (Zapstore's NIP-82 format, so Zapstore's catalog is readable) on independent relays. The Market app and the `revive-market` CLI search, show a web-of-trust rating from the reviewers you trust, download the APK, check its hash and signing certificate, and install it into the sandbox; Tor is optional ([docs/MARKET.md](docs/MARKET.md)) |
-| Themes and languages | JSON theme files (dark, light) and Qt translations (English, Georgian), switched live |
-| Modem | SIM (dual-SIM, first card used), registers on LTE; outgoing and incoming calls connect, but call audio is missing (needs q6voice); mobile data not working yet (IPA v2.6L data path) |
-| Updates | `./flash.sh` reboots the phone to fastboot over SSH and reflashes it, no button presses |
-| Memory | about 1 GB used of 4 GB with the shell, keyboard, Calls and Contacts services running and no app open |
+**System**
+- ✅ Mainline Linux 7.2 ([sdm660-mainline](https://github.com/sdm660-mainline/linux)), Debian forky arm64, systemd. No Android, Google services, Halium or libhybris
+- ✅ About 1 GB of 4 GB used with the shell and the phone services running; zram instead of freezes
+- ✅ `build.sh` builds the images in Docker; `flash.sh` updates a running phone over USB with no button presses
+- ✅ CI builds and tests the shell, the Market and the Python tools on every push
+- 🟡 Prebuilt images on GitHub Releases (`tools/release.sh`); the first release is being built
+- ⬜ Updates without a PC, with automatic rollback (design: [docs/UPDATES.md](docs/UPDATES.md))
+- ⬜ Suspend and battery life measured
+
+**Display, touch and shell**
+- ✅ Panel, touchscreen, brightness (and auto-brightness), GPU (Adreno 512, Mesa freedreno), auto-rotation
+- ✅ On-screen keyboard, power key, volume keys
+- ✅ revive-shell (Qt 6 / QML on phoc): home screen with pages, dock, status bar with CPU/RAM/battery, notifications, swipe up to go home
+- ✅ A starting screen while an app opens, so a second tap cannot start a second app
+- ✅ Pull-down quick settings: Wi-Fi and Bluetooth tiles, brightness and volume, rotation lock, restart, power off
+- ✅ Settings panel (from the gear in the quick settings): Wi-Fi, Bluetooth, display, sound, lock screen, language, system
+- ✅ Lock screen PIN (salted PBKDF2, a lockout that grows after wrong tries)
+- ✅ Themes (dark, light) and languages (English, Georgian), switched live
+- ✅ One device API, [Revive.System](docs/SYSTEM-API.md): a new phone is mostly a device profile
+
+**Network, sound and radios**
+- ✅ Wi-Fi (iwd): scan, connect, forget
+- ✅ USB network and SSH to a PC
+- ✅ Bluetooth (BlueZ): on/off, scan, pairing with a yes/no confirmation, connect, forget
+- ✅ Speaker (clean at full volume), earpiece, headphones, microphones, PipeWire
+- ✅ SIM and LTE registration; calls connect both ways
+- 🟡 Call audio: the q6voice path loads, not yet tested in a real call
+- 🟡 GPS: the modem's GNSS engine runs (ModemManager, geoclue); a position fix outdoors is not tested yet
+- ⬜ Mobile data (IPA v2.6L data path)
+- ⬜ Fingerprint, NFC
+
+**Camera**
+- ✅ All three cameras (two back, one front) through libcamera at 30 fps
+- 🟡 revive's own camera app with a smooth 30 fps viewfinder and photos is landing now (GNOME Snapshot stutters on this GPU); colours are basic, no tuning files yet
+
+**Apps**
+- ✅ Any Debian app. Preinstalled: Firefox, Calls, Chats, Contacts, Calculator, Clocks, Text Editor, Image Viewer, Files, foot
+- ✅ Android apps run natively through the [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer), each in its own sandbox that only gets the permissions you grant (network, camera, microphone, files) ([docs/ANDROID-APPS.md](docs/ANDROID-APPS.md))
+- 🟡 Android compatibility: simple apps and games run; many bigger apps do not yet
+- ✅ Decentralized app market on Nostr, no server and no accounts: search, web-of-trust ratings and reviews, verified installs, updates, Tor ([docs/MARKET.md](docs/MARKET.md))
+- ⬜ Lightning payments to app developers
 
 | Device | Codename | Kernel | Status |
 |---|---|---|---|
