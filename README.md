@@ -41,8 +41,11 @@ trust ([docs/MARKET.md](docs/MARKET.md)).
 <p align="center">
   <img src="docs/screenshots/2026-12-02-home-pages.png" width="180" alt="revive home screen: app pages with page dots above the dock">
   <img src="docs/screenshots/2026-12-02-quick-settings.png" width="180" alt="pull-down quick settings: Wi-Fi and Bluetooth tiles, a gear for Settings, brightness, volume, rotation lock, restart and power off">
-  <img src="docs/screenshots/2026-12-02-settings.png" width="180" alt="the Settings panel: Wi-Fi, Bluetooth, Display, Sound, Lock screen, Language, System">
+  <img src="docs/screenshots/2026-12-03-settings.png" width="180" alt="the Settings panel: Wi-Fi, Bluetooth, Location, Display, Sound, Apps, Lock screen, Language, System">
   <img src="docs/screenshots/2026-12-02-camera-app.png" width="180" alt="revive's camera app: upright 30 fps viewfinder, shutter and the last photo's thumbnail">
+</p>
+<p align="center">
+  <img src="docs/screenshots/2026-12-03-settings-pages.png" width="540" alt="the Settings pages: the list, Location, Display (brightness, rotation, theme), Sound, Apps, Lock screen, Language, System">
 </p>
 <p align="center">
   <img src="docs/screenshots/2026-12-01-notifications-banner.png" width="180" alt="a notification banner on revive">
