@@ -15,7 +15,8 @@ Updated as features land; the order of "Next" is the order we work in.
 - 🟡 Prebuilt images: `tools/release.sh` publishes them on [GitHub Releases](https://github.com/shrec/LinuxPhone/releases); the first one is being built.
 - ✅ CI on pushes and pull requests to main: the Python tests, and shell/ and market/ built and tested on Debian testing.
 - ✅ `flash.sh` only writes to a device whose fastboot product matches the device profile (`--serial` to pick one).
-- ⬜ Updates without a PC (over the air, with rollback).
+- 🟡 Updates without a PC ([UPDATES.md](UPDATES.md)): the layout is in place (btrfs `userdata`, a system subvolume per boot slot, `/home` in its own subvolume that a rollback never touches); `revive-update` itself is being built.
+- ✅ The image carries the CA certificates, so HTTPS clients (the Market, Python, apt over https) verify servers.
 - ❓ Suspend and battery life.
 
 ## Display and input
@@ -32,7 +33,7 @@ Updated as features land; the order of "Next" is the order we work in.
 - ✅ Desktop-only entries (GNOME Settings, IBus, Input Method, Parental Controls, Help, nm-connection-editor, a second file manager) are hidden from the home screen.
 - ✅ Status bar with CPU, RAM, Wi-Fi, Bluetooth, mobile signal and battery.
 - ✅ Pull-down quick settings: notifications, Wi-Fi and Bluetooth tiles, brightness and volume, rotation lock, restart, power off, and a gear that opens Settings.
-- ✅ Settings panel, Android style: Wi-Fi, Bluetooth, Display, Sound, Lock screen, Language, System (the system dashboard). Not reachable from the lock screen; the keyboard comes up only where text is typed.
+- ✅ Settings panel, Android style: Wi-Fi, Bluetooth, Display, Sound, Location, Apps, Lock screen, Language, System (the system dashboard). Not reachable from the lock screen; the keyboard comes up only where text is typed.
 - ✅ Notifications (banner and list), volume bar, system dashboard.
 - ✅ Themes (dark, light) and languages (English, Georgian), switched live.
 - ✅ One device API, [Revive.System](SYSTEM-API.md): a new phone is mostly a device profile.
@@ -51,7 +52,7 @@ Updated as features land; the order of "Next" is the order we work in.
 - 🟡 Calls connect both ways. Call audio (q6voice, kernel patch 0005, `q6voiced`) loads on the phone; not yet tested in a real call.
 - ⬜ Mobile data (IPA v2.6L data path).
 - ❓ SMS (Chats is installed).
-- 🟡 GPS: the modem's GNSS engine runs (ModemManager location gps-nmea and gps-raw; NMEA sentences arrive, geoclue's modem source is on). Indoors there is no fix; a fix outdoors is not tested yet.
+- 🟡 GPS: the modem's GNSS engine runs (ModemManager location gps-nmea and gps-raw; NMEA sentences arrive, geoclue's modem source is on). Revive.System `Location` and Settings > Location switch it on and off and show the fix; the status bar shows a pin while it is on. Indoors there is no fix; a fix outdoors is not tested yet.
 
 ## Camera and sensors
 
@@ -69,6 +70,7 @@ Updated as features land; the order of "Next" is the order we work in.
   - ✅ `SDK_INT` chosen from the APK's resources;
   - ✅ `revive-port` reports what an APK needs that ATL lacks.
 - 🟡 Android compatibility: simple apps and games run; many bigger ones do not yet.
+- ✅ Settings > Apps: every app with its icon; for a sandboxed app, a switch per permission group (it applies at the app's next start) and Remove.
 - ✅ Shared .NET runtime for MAUI apps ([PORTING-MAUI.md](PORTING-MAUI.md)).
 - ⬜ MAUI APKs through ATL (CoreCLR).
 
@@ -96,10 +98,10 @@ See [MARKET.md](MARKET.md).
 
 ## Next
 
-1. Updates without a PC ([UPDATES.md](UPDATES.md)): phase 1, the btrfs layout with a root per boot slot, is being built.
-2. Settings > Apps: per-app permissions and removal for sandboxed Android apps (being built).
+1. Updates without a PC ([UPDATES.md](UPDATES.md)): phase 2, `revive-update` (update in a snapshot, slot switch, rollback), is being built.
+2. Touch: find why two apps sometimes open at once (a touch logger on the phone records every press).
 3. Camera: still capture at full resolution and tuning files for IMX486/IMX376.
 4. Call audio: test in a real call (needs a SIM in the phone).
 5. Mobile data.
 6. Battery: measure idle drain and suspend (needs the phone unplugged).
-7. GPS: a fix outdoors, and location in Settings.
+7. GPS: a fix outdoors.
