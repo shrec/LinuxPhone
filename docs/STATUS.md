@@ -15,7 +15,7 @@ Updated as features land; the order of "Next" is the order we work in.
 - 🟡 Prebuilt images: `tools/release.sh` publishes them on [GitHub Releases](https://github.com/shrec/LinuxPhone/releases); the first one is being built.
 - ✅ CI on pushes and pull requests to main: the Python tests, and shell/ and market/ built and tested on Debian testing.
 - ✅ `flash.sh` only writes to a device whose fastboot product matches the device profile (`--serial` to pick one).
-- 🟡 Updates without a PC ([UPDATES.md](UPDATES.md)): the layout is in place (btrfs `userdata`, a system subvolume per boot slot, `/home` in its own subvolume that a rollback never touches); `revive-update` itself is being built.
+- ✅ Updates without a PC ([UPDATES.md](UPDATES.md)): `sudo revive-update update` upgrades a btrfs snapshot of the running system and switches the boot slot the way the bootloader does; `rollback` goes back (or cancels a pending switch); a slot whose boot is never marked good falls back by itself. `/home` is never rolled back. Measured on the Mi A2 (update, boot of the other slot, rollback, and the automatic fallback after 6 unmarked boots). revive's own parts still come only with a new image (phase 3).
 - ✅ The image carries the CA certificates, so HTTPS clients (the Market, Python, apt over https) verify servers.
 - ❓ Suspend and battery life.
 
@@ -98,7 +98,7 @@ See [MARKET.md](MARKET.md).
 
 ## Next
 
-1. Updates without a PC ([UPDATES.md](UPDATES.md)): phase 2, `revive-update` (update in a snapshot, slot switch, rollback), is being built.
+1. Updates without a PC ([UPDATES.md](UPDATES.md)): phase 3, revive's own parts (shell, market, camera, kernel) as `.deb`s in a signed apt repository; and the restart that sometimes hangs after the modem stops (a kernel bug, NF-2026-00012).
 2. Touch: find why two apps sometimes open at once (a touch logger on the phone records every press).
 3. Camera: still capture at full resolution and tuning files for IMX486/IMX376.
 4. Call audio: test in a real call (needs a SIM in the phone).

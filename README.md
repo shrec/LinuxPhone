@@ -63,7 +63,7 @@ More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
 - ✅ `build.sh` builds the images in Docker; `flash.sh` updates a running phone over USB with no button presses
 - ✅ CI builds and tests the shell, the Market and the Python tools on every push
 - 🟡 Prebuilt images on GitHub Releases (`tools/release.sh`); the first release is being built
-- ⬜ Updates without a PC, with automatic rollback (design: [docs/UPDATES.md](docs/UPDATES.md))
+- ✅ Updates without a PC, with automatic rollback: `sudo revive-update update` ([docs/UPDATES.md](docs/UPDATES.md)); revive's own parts as packages are next
 - ⬜ Suspend and battery life measured
 
 **Display, touch and shell**
