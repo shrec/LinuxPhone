@@ -109,7 +109,9 @@ More screenshots, in date order: [docs/screenshots/](docs/screenshots/).
 
 New phones are added as a `devices/<codename>/` folder ([CONTRIBUTING.md](CONTRIBUTING.md)). The shell
 talks to hardware only through one device API, [Revive.System](docs/SYSTEM-API.md), so a port mostly
-means a device profile, not shell code. Themes and translations: [docs/CONTRIBUTING-THEMES-AND-LANGUAGES.md](docs/CONTRIBUTING-THEMES-AND-LANGUAGES.md).
+means a device profile, not shell code. Hardware below that layer goes through the standard Linux interfaces, and a
+chip without a driver gets a new open one that goes upstream ([docs/DRIVERS.md](docs/DRIVERS.md)). Themes and
+translations: [docs/CONTRIBUTING-THEMES-AND-LANGUAGES.md](docs/CONTRIBUTING-THEMES-AND-LANGUAGES.md).
 
 ## Built with AIWorkHub
 
