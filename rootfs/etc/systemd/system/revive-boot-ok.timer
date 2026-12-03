@@ -1,0 +1,13 @@
+[Unit]
+Description=Mark this boot slot good a minute after boot
+# A timer, not a service that waits: a oneshot service that sleeps holds multi-user.target for as long as it sleeps. The
+# service of the same name does the marking (revive-boot-ok.service, docs/UPDATES.md).
+ConditionPathExists=/usr/bin/qbootctl
+
+[Timer]
+OnBootSec=60
+# the default accuracy is a minute: the timer would fire anywhere from 60 to 120 seconds after boot
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

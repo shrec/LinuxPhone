@@ -37,6 +37,7 @@ jobs:
             tools/market/test_search.py \
             tools/market/test_tor.py \
             tools/atl/test_revive_android.py \
+            tools/update/test_revive_update.py \
             tools/revive-port/test_revive_port.py; do
             echo "== python3 $test"
             python3 "$test" || fail=1

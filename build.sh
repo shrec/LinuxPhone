@@ -152,6 +152,20 @@ for a in $APPS; do
     *) echo "unknown APPS bundle: $a (firefox calls chats contacts calculator clocks editor viewer files camera android dotnet tor)" >&2; exit 1 ;;
   esac
 done
+# revive-update (tools/update, docs/UPDATES.md) is on every image: the launcher and revive_update.py side by side in
+# /usr/lib/revive/update, /usr/sbin/revive-update a relative symlink to the launcher (like revive-market above, so it also
+# works under any root). It needs python3, btrfs-progs and gdisk (sgdisk), which the --include list below names, util-linux
+# (unshare, mount, blockdev: part of every Debian image) and qbootctl, which a device's PACKAGES name. The rootfs/ units
+# revive-boot-ok.timer and revive-boot-ok.service mark a boot good a minute after boot. The rootfs cannot carry
+# /boot/revive/boot.img (the boot image is made after it): phase 3 does that. Until then an update copies the boot
+# partition of the running slot.
+# tests: tools/update/test_revive_update.py runs this text with SRC and $1 set.
+UPDATE_INSTALL='mkdir -p "$1/usr/sbin" "$1/usr/lib/revive/update" \
+  && for f in revive-update revive_update.py; do \
+       tr -d "\r" < "$SRC/tools/update/$f" > "$1/usr/lib/revive/update/$f" || exit 1; done \
+  && chmod 0755 "$1/usr/lib/revive/update/revive-update" \
+  && chmod 0644 "$1/usr/lib/revive/update/revive_update.py" \
+  && ln -sfn ../lib/revive/update/revive-update "$1/usr/sbin/revive-update"'
 # Compressed swap in RAM (ZRAM_PERCENT): the package, its generator config and the sysctl are added together.
 ZRAM_PKG=""; ZRAM_HOOK=()
 if [ "$ZRAM_PERCENT" -gt 0 ]; then
@@ -195,8 +209,9 @@ echo "== rootfs (Debian forky arm64)"
 R=$W/rootfs; rm -rf "$R"
 # Files: the OS-wide overlay, then the device's own (devices/<name>/rootfs) on top.
 mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free-firmware "${DPKGOPTS[@]}" \
-  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,btrfs-progs,ca-certificates,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,wlr-randr${ZRAM_PKG}${APP_PKGS}${PACKAGES:+,$PACKAGES} \
+  --include=systemd-sysv,udev,dbus,kmod,iproute2,openssh-server,sudo,kbd,nano,less,busybox-static,btrfs-progs,gdisk,python3,ca-certificates,buffyboard,iwd,wireless-regdb,systemd-resolved,systemd-timesyncd,dbus-user-session,foot,fonts-jetbrains-mono,hicolor-icon-theme,libgl1-mesa-dri,libegl1,qt6-qpa-plugins,qt6-wayland,qml6-module-qtquick,qml6-module-qtquick-window,phoc,layer-shell-qt,qml6-module-org-kde-layershell,qt6-svg-plugins,modemmanager,phosh-osk-stevia,libglib2.0-bin,grim,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils,alsa-ucm-conf,polkitd,wlopm,qml6-module-qtquick-shapes,iio-sensor-proxy,bluez,librsvg2-common,wlr-randr${ZRAM_PKG}${APP_PKGS}${PACKAGES:+,$PACKAGES} \
   --customize-hook="for o in $SRC/rootfs $D/rootfs; do [ ! -d \$o ] || cp -r --no-preserve=mode,ownership \$o/. \"\$1\"/; done; chmod 755 \"\$1\"/usr/local/*bin/*" \
+  --customize-hook="SRC=\"$SRC\"; $UPDATE_INSTALL" \
   "${ZRAM_HOOK[@]}" \
   "${ANDROID_HOOK[@]}" \
   "${DOTNET_HOOK[@]}" \
@@ -208,7 +223,12 @@ mmdebstrap --mode=root --arch=arm64 --variant=minbase --components=main,non-free
       rm -f /etc/ssh/ssh_host_*
       glib-compile-schemas /usr/share/glib-2.0/schemas
       $FIREFOX_STEP
-      systemctl enable systemd-networkd systemd-resolved iwd usb-gadget revive-shell ssh ModemManager modem-enable ${SERVICES:-}
+      systemctl enable systemd-networkd systemd-resolved iwd usb-gadget revive-shell revive-boot-ok.timer ssh ModemManager modem-enable ${SERVICES:-}
+      # The Debian qbootctl package ships qbootctl.service (WantedBy=multi-user.target, ExecStart=/usr/bin/qbootctl -m): it
+      # marks EVERY boot successful, so a slot that does not work would never fall back to the old one (measured on the
+      # Mi A2). Only revive-boot-ok (a minute after boot, if the shell is up; docs/UPDATES.md) may mark a slot good.
+      # Masked after the enable above, since the Mi A2 lists qbootctl among its SERVICES.
+      systemctl mask qbootctl.service
       systemctl disable getty@tty1'" \
   forky "$R" http://deb.debian.org/debian
 "${KMAKE[@]}" modules_install INSTALL_MOD_PATH="$R/usr" INSTALL_MOD_STRIP=1

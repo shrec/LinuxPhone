@@ -325,6 +325,15 @@ alone. If several connected devices match, it stops and asks for `--serial`.
 If the phone does not answer SSH, the script asks you to hold Power + Volume Down and keeps waiting.
 vbmeta is flashed once at install and is not touched here.
 
+The phone can also update itself, with no PC: `sudo revive-update update` runs `apt-get full-upgrade` in a snapshot of the
+running system (the running system is not touched), writes the result to the other boot slot and makes that slot the next
+boot by switching the active slot the way the bootloader does, in the partition table (`sgdisk`; `qbootctl -s` does not
+work on this phone); a restart finishes it. If the new system does not come up, the bootloader falls back to the old one
+by itself (only `revive-boot-ok`, a minute after boot and only if the shell is running, marks a boot good);
+`sudo revive-update rollback` goes back by hand (or cancels a switch that no restart has followed yet), and
+`sudo revive-update status` shows both slots and checks the partition table. See [docs/UPDATES.md](docs/UPDATES.md)
+(phase 2 of 4: built; the update, the restart, the rollback and the fallback were measured on the Mi A2).
+
 ## Use
 
 - **On the phone:** log in on the console with the on-screen keyboard.
@@ -349,6 +358,7 @@ tools/atl/               builds the Android Translation Layer for the `android` 
                          revive-android installs and runs APKs in a bubblewrap sandbox
 tools/revive-port/       revive-port: reports what an APK needs that ATL lacks (docs/ANDROID-APPS.md)
 tools/market/            revive-market: the decentralized app market on Nostr (docs/MARKET.md)
+tools/update/            revive-update: updates the phone from itself into the other boot slot, and goes back if that fails (docs/UPDATES.md)
 market/                  the Market app (Qt Quick), a touch front end for revive-market
 camera/                  revive-camera (Qt Quick + GStreamer): PipeWire's camera into a qml6glsink item; skipped where GStreamer is missing
 flash.sh                 updates a running phone over USB (reboot to fastboot, flash, boot)

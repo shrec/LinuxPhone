@@ -1,0 +1,17 @@
+[Unit]
+Description=Mark this boot slot good once the shell is up
+# docs/UPDATES.md: the bootloader counts the failed boots of a slot that was never marked successful, and then boots the
+# other slot. This is what marks it; revive-boot-ok.timer starts it a minute after boot. A shell that does not start never
+# gets here, so the slot stays unmarked.
+After=revive-shell.service
+# Requisite=, not Requires=: if the shell is not running by now (it crashed until systemd gave up, see OnFailure= in
+# revive-shell.service) this unit fails at once. Requires= would start the shell again, and the check below would pass.
+Requisite=revive-shell.service
+# Only where qbootctl is (the A/B phones whose PACKAGES name it): anywhere else there is no bootloader slot to mark.
+ConditionPathExists=/usr/bin/qbootctl
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/systemctl is-active --quiet revive-shell.service
+ExecStart=/usr/sbin/revive-update mark-good
+TimeoutStartSec=300
