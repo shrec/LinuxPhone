@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QSet>
+#include <QStandardPaths>
 #include <algorithm>
 
 std::optional<AppEntry> DesktopEntry::parse(const QString &text, const QString &id, const QString &locale)
@@ -35,6 +36,10 @@ std::optional<AppEntry> DesktopEntry::parse(const QString &text, const QString &
     if (name.isEmpty()) name = kv.value("Name");
     const QString exec = kv.value("Exec");
     if (name.isEmpty() || exec.isEmpty())
+        return std::nullopt;
+    // TryExec: a program that is missing or not executable means the app is not installed.
+    const QString tryExec = kv.value("TryExec");
+    if (!tryExec.isEmpty() && QStandardPaths::findExecutable(tryExec).isEmpty())
         return std::nullopt;
     return AppEntry{id, name, kv.value("Icon"), exec, kv.value("StartupWMClass"), isTrue("Terminal")};
 }

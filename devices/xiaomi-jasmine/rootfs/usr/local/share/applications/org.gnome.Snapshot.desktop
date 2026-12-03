@@ -5,6 +5,8 @@
 # Measured 2026-12-02: Snapshot used 38% CPU and starved the camera; without noblit 8%, smooth.
 # The viewfinder renders correctly without noblit. Not DBusActivatable: D-Bus activation would
 # start it with the session environment (noblit) instead of this Exec line.
+# TryExec: hide this tile unless Snapshot is actually installed (the camera bundle no longer ships it).
+TryExec=snapshot
 Name=Camera
 Comment=Take pictures and videos
 Type=Application

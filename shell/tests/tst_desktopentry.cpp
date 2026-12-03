@@ -75,6 +75,30 @@ private slots:
         QCOMPARE(DesktopEntry::scan({dir.path()}, "ka").at(0).name, QString("კალკულატორი"));
         QCOMPARE(DesktopEntry::scan({dir.path()}, "en").at(0).name, QString("Calculator"));
     }
+    void tryExecHidesMissingPrograms_data() {
+        QTest::addColumn<QString>("tryExec");
+        QTest::addColumn<bool>("shown");
+        QTest::newRow("program in PATH") << "sh" << true;
+        QTest::newRow("absolute existing") << QCoreApplication::applicationFilePath() << true;
+        QTest::newRow("missing in PATH") << "revive-no-such-program-xyz" << false;
+        QTest::newRow("absolute missing") << "/nonexistent/dir/revive-no-such-program" << false;
+        QTest::newRow("absent key") << "" << true;
+    }
+    void tryExecHidesMissingPrograms() {
+        QFETCH(QString, tryExec);
+        QFETCH(bool, shown);
+        QString t = "[Desktop Entry]\nType=Application\nName=A\nExec=a\n";
+        if (!tryExec.isEmpty())
+            t += "TryExec=" + tryExec + "\n";
+        QCOMPARE(bool(DesktopEntry::parse(t, "a", "en_US")), shown);
+    }
+    void tryExecMissingStillShadowsLaterDirs() {
+        QTemporaryDir user, sys;
+        write(user.filePath("a.desktop"), "[Desktop Entry]\nType=Application\nName=A\nExec=a\n"
+                                          "TryExec=revive-no-such-program-xyz\n");
+        write(sys.filePath("a.desktop"), "[Desktop Entry]\nType=Application\nName=A\nExec=a\n");
+        QCOMPARE(DesktopEntry::scan({user.path(), sys.path()}, "en").size(), 0);
+    }
     void readsTerminalFlag() {
         QVERIFY(DesktopEntry::parse("[Desktop Entry]\nType=Application\nName=b\nExec=btop\nTerminal=true\n",
                                     "btop", "C")->terminal);
